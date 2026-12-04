@@ -47,11 +47,14 @@ export function renderReceipt(job: Job, opts: { publicView?: boolean } = {}): st
       ? `Mandate: cap ${formatUnits(m.capUsdt, job.usdtDecimals)} USDT, expires ${m.expiresAt}, approved by ${m.approvedBy} at ${m.approvedAt}\n  plan hash ${m.planHash}`
       : "Mandate: none, nothing may be sent",
   ];
+  const funded = (job.funding ?? []).map(
+    (f) => `Funded ${formatUnits(f.amount, job.usdtDecimals)} USDT from the owner's Altana wallet ${f.from}: ${CELOSCAN}${f.hash}`,
+  );
   const open = job.lines.filter((l) => !["paid", "refused"].includes(l.status));
   const tail = [
     `Paid ${paid.length} of ${total} lines. Spent ${formatUnits(spent, job.usdtDecimals)} USDT.`,
     ...(unsent ? [`${unsent} line(s) never reached the chain and are not shown.`] : []),
     open.length ? `${open.length} line(s) not paid, see notes above. Gas is paid in CELO and not included.` : "Gas is paid in CELO and not included.",
   ];
-  return [...head, "", ...job.lines.map((l) => lineBlock(job, l)), "", ...tail].join("\n");
+  return [...head, ...funded, "", ...job.lines.map((l) => lineBlock(job, l)), "", ...tail].join("\n");
 }

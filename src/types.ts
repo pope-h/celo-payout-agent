@@ -52,6 +52,14 @@ export interface Mandate {
   approvedBy: string;
 }
 
+// USDT pulled from the owner's Altana wallet into the agent before a run.
+export interface Funding {
+  hash: Hex;
+  amount: bigint;
+  from: Address;
+  at: string;
+}
+
 export interface Job {
   id: string;
   text: string;
@@ -60,6 +68,7 @@ export interface Job {
   slippageBps: number;
   lines: Line[];
   mandate?: Mandate;
+  funding?: Funding[];
 }
 
 // Everything that touches the chain or Textile. Faked in tests.
@@ -71,5 +80,8 @@ export interface Rails {
   sendTransfer(token: Address, to: Address, amount: bigint): Promise<Hex>;
   confirmTransfer(hash: Hex, token: Address, to: Address, amount: bigint): Promise<boolean>;
   tagOf(hash: Hex): Promise<string[] | null>;
+  // Tops the agent up to the given USDT from the owner's Altana wallet.
+  // Absent, or resolving to nothing, means the agent spends what it holds.
+  fund?(needed: bigint): Promise<{ hash: Hex; amount: bigint; from: Address } | undefined>;
   now(): number;
 }

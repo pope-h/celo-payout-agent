@@ -22,6 +22,7 @@ export async function runJob(id: string, rails: Rails, opts: RunOptions = {}): P
   try {
     const job = loadJob(id);
     if (!job.mandate) throw new MandateError("no approved mandate");
+    if (!(await fund(job, rails, log))) return job;
     for (const line of job.lines) {
       if (line.status === "paid" || line.status === "refused" || line.status === "needs_review") continue;
       try {
@@ -38,6 +39,32 @@ export async function runJob(id: string, rails: Rails, opts: RunOptions = {}): P
     return job;
   } finally {
     running.delete(id);
+  }
+}
+
+// Pulls what the rest of the plan may spend from the owner's Altana wallet,
+// before any quote. Only lines that still need a swap count. If the pull
+// fails nothing has been sent, so those lines fail and can be retried.
+async function fund(job: Job, rails: Rails, log: (m: string) => void): Promise<boolean> {
+  const toSwap = job.lines.filter((l) => l.status === "planned" || l.status === "failed");
+  if (!rails.fund || toSwap.length === 0) return true;
+  const m = job.mandate!;
+  const needed = m.capUsdt - m.spentUsdt;
+  if (needed <= 0n) return true;
+  log("checking the agent's float against the plan");
+  try {
+    const f = await rails.fund(needed);
+    if (f) {
+      job.funding = [...(job.funding ?? []), { ...f, at: new Date(rails.now()).toISOString() }];
+      saveJob(job);
+      log(`pulled ${f.amount} USDT base units from the owner's Altana wallet ${f.hash}`);
+    }
+    return true;
+  } catch (e) {
+    for (const l of toSwap) fail(l, `funding: ${(e as Error).message}. Nothing was sent`);
+    saveJob(job);
+    log(`funding failed: ${(e as Error).message}`);
+    return false;
   }
 }
 

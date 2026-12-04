@@ -419,12 +419,12 @@
     <div class="hero">
       <div class="treasury">
         <div class="t-top">
-          <div class="t-label"><svg class="i" viewBox="0 0 24 24"><path d="M3 7h18v12H3zM3 7l3-4h12l3 4M16 13h2"/></svg>Agent treasury</div>
+          <div class="t-label"><svg class="i" viewBox="0 0 24 24"><path d="M3 7h18v12H3zM3 7l3-4h12l3 4M16 13h2"/></svg><span id="tLabel">Agent treasury</span></div>
           <span class="t-chain"><span class="dot"></span>Celo</span>
         </div>
         <div>
           <div class="t-figure" id="tUsdt">--<span>USD₮</span></div>
-          <div class="t-sub" style="margin-top:8px"><span>Gas <b id="tCelo">--</b> CELO</span><span>Settles via <b>Textile RFQ</b></span></div>
+          <div class="t-sub" style="margin-top:8px"><span class="hidden" id="tFloatWrap">Agent float <b id="tFloat">--</b> USD₮</span><span>Gas <b id="tCelo">--</b> CELO</span><span>Settles via <b>Textile RFQ</b></span></div>
         </div>
         <div class="t-badges" id="tBadges"></div>
         <div class="t-addr"><span class="mono" id="tAddr">Loading wallet...</span><button id="copyAddr" title="Copy address" aria-label="Copy address"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button><a id="addrLink" target="_blank" rel="noopener" title="View on Celoscan" style="color:#F7D9A6;display:inline-flex"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
@@ -848,6 +848,7 @@
   // the story from what the job record proves.
   function recordFeed() {
     const out = [{ t: job.mandate.approvedAt, msg: `Mandate approved, cap ${fmt(job.mandate.cap, 4)} USD₮` }];
+    for (const f of job.funding || []) out.push({ t: f.at, msg: `Pulled ${fmt(f.amount, 4)} USD₮ from the owner's Altana wallet` });
     for (const l of job.lines) {
       const n = `Payout ${l.index + 1}:`;
       if (l.status === "refused") { out.push({ msg: `${n} refused before pricing` }); continue; }
@@ -918,6 +919,11 @@
       if (links.childNodes.length) card.append(links);
       box.append(card);
     }
+    for (const f of job.funding || []) {
+      const fl = el("div", null, "rc-links");
+      fl.append(el("span", `Funded ${fmt(f.amount, 4)} USD₮ from the owner's Altana wallet`, "muted"), txLink(f.hash, "Pull"));
+      box.append(fl);
+    }
     const foot = el("div", null, "rc-foot");
     if (job.mandate) {
       foot.append(el("span", `Approved ${new Date(job.mandate.approvedAt).toLocaleString()}`));
@@ -952,7 +958,13 @@
   async function loadInfo() {
     try {
       const i = await (await fetch("/api/info")).json();
-      $("tUsdt").replaceChildren(document.createTextNode(fmt(i.usdt, 2)), el("span", "USD₮"));
+      // With an Altana allowance the treasury is the owner's Altana wallet,
+      // and the agent only holds a float for the plan in progress.
+      const alt = i.altana && i.altana.usdt !== null ? i.altana : null;
+      $("tUsdt").replaceChildren(document.createTextNode(fmt(alt ? alt.usdt : i.usdt, 2)), el("span", "USD₮"));
+      $("tLabel").textContent = alt ? "Treasury · owner's Altana wallet" : "Agent treasury";
+      show("tFloatWrap", !!alt);
+      $("tFloat").textContent = fmt(i.usdt, 2);
       $("tCelo").textContent = fmt(i.celo, 3);
       agentAddr = i.agent;
       $("tAddr").textContent = short(i.agent);
@@ -989,6 +1001,15 @@
       badge("Human-backed · Self", "ok", `https://celoscan.io/nft/0xaC3DF9ABf80d0F5c020C06B04Cced27763355944/${self.mainnet.agentId}`, `Self Agent ID #${self.mainnet.agentId}: a verified, unique person stands behind this agent. Proof valid until ${new Date(self.mainnet.expiresAt).toLocaleDateString()}.`, shield);
     } else if (self.testnet && self.testnet.verified) {
       badge("Self Agent ID · Sepolia test", "", `https://celo-sepolia.blockscout.com/token/0x043DaCac8b0771DD5b444bCC88f2f8BBDBEdd379/instance/${self.testnet.agentId}`, `Registered with Self Agent ID on Celo Sepolia (#${self.testnet.agentId}) using a test passport. Mainnet registration is waiting on Self support for Nigerian passports.`, shield);
+    }
+    const al = i.altana;
+    if (al) {
+      const until = new Date(al.expiresAt).toLocaleDateString([], { month: "short", day: "numeric" });
+      badge(al.expired ? "Altana allowance expired" : `Altana allowance · ${fmt(al.limit, 2)} USD₮/${al.period || "day"}`, al.expired ? "" : "ok",
+        `https://celoscan.io/address/${al.wallet}`,
+        al.expired ? "The owner's session key grant has expired. Nothing can be pulled until the owner grants a new one."
+          : `The agent's key may only call transfer on USD₮ from the owner's Altana wallet ${al.wallet}, up to ${fmt(al.limit, 2)} USD₮ a ${al.period || "day"}, until ${until}. Enforced on chain, revocable in one transaction.`,
+        '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>');
     }
     if (i.erc8004) badge(`ERC-8004 #${i.erc8004}`, "ok", `https://celoscan.io/nft/0x8004A169FB4a3325136EB29fA0ceB6D2e539a432/${i.erc8004}`, "Registered on the ERC-8004 Identity Registry on Celo", idIcon);
   }

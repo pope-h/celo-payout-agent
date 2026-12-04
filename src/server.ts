@@ -6,6 +6,7 @@ import { createPublicClient, erc20Abi, formatUnits, http, parseUnits } from "vie
 import { privateKeyToAccount } from "viem/accounts";
 import { celo } from "viem/chains";
 import { runJob } from "./agent.js";
+import { allowance } from "./altana.js";
 import {
   assertionOptions,
   AuthError,
@@ -145,6 +146,7 @@ function view(full: Job, publicView = false) {
       transferTag: l.transferTag,
       paidAt: l.paidAt,
     })),
+    funding: (job.funding ?? []).map((f) => ({ hash: f.hash, amount: usdt(f.amount), from: f.from, at: f.at })),
     feed: publicView ? [] : (feeds.get(job.id) ?? []),
     receipt: renderReceipt(full, { publicView }),
     public: publicView,
@@ -274,8 +276,23 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       readDecimals(pub, TOKENS.USDT),
       self,
     ]);
+    // The owner's Altana wallet holds the treasury when an allowance is set.
+    let altana: unknown = null;
+    const a = allowance();
+    if (a) {
+      const held = await pub.readContract({ address: TOKENS.USDT, abi: erc20Abi, functionName: "balanceOf", args: [a.wallet] }).catch(() => undefined);
+      altana = {
+        wallet: a.wallet,
+        usdt: held === undefined ? null : formatUnits(held, dec),
+        limit: a.limit === undefined ? null : formatUnits(a.limit, dec),
+        period: a.period ?? null,
+        expiresAt: a.expiresAt,
+        expired: a.expired,
+      };
+    }
     return send(res, 200, {
       agent: agentAddress,
+      altana,
       usdt: formatUnits(usdt, dec),
       celo: formatUnits(celoBal, 18),
       self: selfNow,

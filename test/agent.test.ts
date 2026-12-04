@@ -234,3 +234,42 @@ describe("public receipt", () => {
     expect(text).toContain("Paid 1 of 2 lines");
   });
 });
+
+describe("funding from the owner's Altana wallet", () => {
+  const FUND_HASH = `0x${"f".repeat(64)}` as const;
+
+  it("pulls the plan's remaining cap before quoting, and records it", async () => {
+    approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }]), 2_000_000n);
+    const asked: bigint[] = [];
+    const { rails, calls } = fakeRails({
+      async fund(needed) { asked.push(needed); return { hash: FUND_HASH, amount: needed, from: BOB }; },
+    });
+    const done = await runJob("abcd1234", rails, opts);
+    expect(asked).toEqual([2_000_000n]);
+    expect(done.funding?.[0]).toMatchObject({ hash: FUND_HASH, amount: 2_000_000n, from: BOB });
+    expect(done.lines[0]?.status).toBe("paid");
+    expect(calls.swaps).toBe(1);
+  });
+
+  it("sends nothing when the pull fails, and the lines can be retried", async () => {
+    approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }, { who: BOB, usdt: 1_000_000n, out: 1_500_000_000n }]));
+    const { rails, calls } = fakeRails({ async fund() { throw new Error("daily limit reached"); } });
+    const done = await runJob("abcd1234", rails, opts);
+    expect(done.lines.map((l) => l.status)).toEqual(["failed", "failed"]);
+    expect(done.lines[0]?.error).toMatch(/funding: daily limit reached. Nothing was sent/);
+    expect(calls).toEqual({ swaps: 0, transfers: 0 });
+
+    const ok = fakeRails({ async fund() { return undefined; } });
+    const retried = await runJob("abcd1234", ok.rails, opts);
+    expect(retried.lines.map((l) => l.status)).toEqual(["paid", "paid"]);
+  });
+
+  it("does not pull again once every line is swapped or paid", async () => {
+    approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }]));
+    let pulls = 0;
+    const { rails } = fakeRails({ async fund() { pulls++; return undefined; } });
+    await runJob("abcd1234", rails, opts);
+    await runJob("abcd1234", rails, opts);
+    expect(pulls).toBe(1);
+  });
+});

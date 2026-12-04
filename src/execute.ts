@@ -12,6 +12,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { celo } from "viem/chains";
 import { verifyTx } from "@celo/attribution-tags";
+import { topUp } from "./altana.js";
 import { withTag } from "./attribution.js";
 import { agentKey, celoRpcUrl } from "./config.js";
 import { requestQuote } from "./textile.js";
@@ -82,6 +83,8 @@ export function liveRails(): Rails {
       const t = await verifyTx({ client: pub, hash });
       return t?.codes ?? null;
     },
+
+    fund: (needed) => topUp(pub, needed),
 
     now: () => Date.now(),
   };
