@@ -1,0 +1,414 @@
+import { timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { resolve } from "node:path";
+import { createPublicClient, erc20Abi, formatUnits, http, parseUnits } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { celo } from "viem/chains";
+import { runJob } from "./agent.js";
+import {
+  assertionOptions,
+  AuthError,
+  endSession,
+  newSession,
+  origin,
+  passkeyCount,
+  registrationOptions,
+  SESSION_COOKIE,
+  sessionCookie,
+  validSession,
+  verifyAssertion,
+  verifyRegistration,
+} from "./auth.js";
+import { agentKey, celoRpcUrl } from "./config.js";
+import { addContact, listContacts, removeContact } from "./contacts.js";
+import { csvToText } from "./csv.js";
+import { registrationFile } from "./erc8004.js";
+import { liveRails } from "./execute.js";
+import { approve } from "./mandate.js";
+import { buildJob, defaultCap, estimatedTotal, parseIntent } from "./plan.js";
+import { renderReceipt, toPublic } from "./receipt.js";
+import { selfStatus, type SelfStatus } from "./self.js";
+import { loadJob, saveJob } from "./store.js";
+import { findPair, getLevels, preview, ratePerUnit } from "./textile.js";
+import { TOKENS, readDecimals } from "./tokens.js";
+import type { Job } from "./types.js";
+
+// These endpoints can spend the agent's funds. The owner signs in with a
+// passkey; OWNER_TOKEN is the setup code that enrols the first passkey and
+// still works as a bearer token for scripts on the server itself.
+const TOKEN = process.env.OWNER_TOKEN ?? "";
+if (TOKEN.length < 24) throw new Error("OWNER_TOKEN must be set in .env (24+ chars)");
+const PORT = Number(process.env.PORT ?? 8787);
+const HOST = process.env.HOST ?? "127.0.0.1";
+const MAX_LINES = 50;
+
+const pub = createPublicClient({ chain: celo, transport: http(celoRpcUrl()) });
+const agentAddress = privateKeyToAccount(agentKey()).address;
+// Resolved from the working directory so the same path works from src and dist.
+const page = readFileSync(resolve("public/index.html"));
+
+// Progress messages for the status feed. In memory only: the job file is
+// the record, this is just what the page shows while a run is live.
+const feeds = new Map<string, { t: string; msg: string }[]>();
+const active = new Set<string>();
+
+function cookie(req: IncomingMessage, name: string): string | undefined {
+  for (const part of String(req.headers.cookie ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return undefined;
+}
+
+function hasSetupCode(req: IncomingMessage): boolean {
+  const got = Buffer.from(String(req.headers.authorization ?? "").replace(/^Bearer /, ""));
+  const want = Buffer.from(TOKEN);
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+const signedIn = (req: IncomingMessage) => validSession(cookie(req, SESSION_COOKIE));
+const authed = (req: IncomingMessage) => hasSetupCode(req) || signedIn(req);
+
+function send(res: ServerResponse, status: number, body: unknown, type = "application/json", extra: Record<string, string> = {}) {
+  res.writeHead(status, {
+    "Content-Type": type,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    ...extra,
+  });
+  res.end(type.startsWith("application/json") ? JSON.stringify(body) : (body as string | Buffer));
+}
+
+async function readBody(req: IncomingMessage): Promise<any> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > 65_536) throw new HttpError(413, "Request too large");
+    chunks.push(c as Buffer);
+  }
+  try {
+    return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+  } catch {
+    throw new HttpError(400, "Body is not JSON");
+  }
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+// Human units for the page. Raw bigint never reaches the browser.
+// The public version is for a shared receipt link: no request text, no
+// names, no internal errors, and only lines that reached the chain.
+function view(full: Job, publicView = false) {
+  const job = publicView ? toPublic(full) : full;
+  const d = job.usdtDecimals;
+  const usdt = (v?: bigint) => (v === undefined ? undefined : formatUnits(v, d));
+  const m = job.mandate;
+  return {
+    id: job.id,
+    text: job.text,
+    createdAt: job.createdAt,
+    estimatedTotal: usdt(estimatedTotal(job)),
+    defaultCap: usdt(defaultCap(job)),
+    running: active.has(job.id),
+    mandate: m && {
+      cap: usdt(m.capUsdt),
+      spent: usdt(m.spentUsdt),
+      expiresAt: m.expiresAt,
+      approvedAt: m.approvedAt,
+      approvedBy: m.approvedBy,
+      planHash: m.planHash,
+    },
+    lines: job.lines.map((l) => ({
+      index: l.index,
+      label: l.label,
+      recipient: l.recipient,
+      symbol: l.symbol,
+      amount: l.decimals ? formatUnits(l.amountOut, l.decimals) : undefined,
+      estUsdt: usdt(l.estUsdt),
+      status: l.status,
+      refusal: l.refusal,
+      error: l.error,
+      rate: l.rate,
+      cost: usdt(l.takerPays),
+      fee: usdt(l.feeAmount),
+      swapHash: l.swapHash,
+      transferHash: l.transferHash,
+      swapTag: l.swapTag,
+      transferTag: l.transferTag,
+      paidAt: l.paidAt,
+    })),
+    feed: publicView ? [] : (feeds.get(job.id) ?? []),
+    receipt: renderReceipt(full, { publicView }),
+    public: publicView,
+    unsent: full.lines.length - job.lines.length,
+  };
+}
+
+// Live rate and depth per corridor for the page. Cached so an open tab
+// cannot turn into a stream of calls to Textile.
+const CORRIDORS = [
+  { code: "NGN", symbol: "cNGN", name: "Nigerian naira" },
+  { code: "BRL", symbol: "wBRL", name: "Brazilian real" },
+  { code: "ARS", symbol: "wARS", name: "Argentine peso" },
+  { code: "IDR", symbol: "IDRX", name: "Indonesian rupiah" },
+] as const;
+let corridorCache: { at: number; body: unknown } | undefined;
+
+async function corridors() {
+  if (corridorCache && Date.now() - corridorCache.at < 30_000) return corridorCache.body;
+  let levels;
+  try {
+    levels = await getLevels();
+  } catch (e) {
+    // Textile slow or down: show the last good numbers, marked as stale.
+    if (corridorCache) return { ...(corridorCache.body as object), stale: true };
+    throw e;
+  }
+  const usdtDec = await readDecimals(pub, TOKENS.USDT);
+  const one = parseUnits("1", usdtDec);
+  const rows = await Promise.all(
+    CORRIDORS.map(async (c) => {
+      const token = TOKENS[c.symbol];
+      const pair = findPair(levels, TOKENS.USDT, token);
+      try {
+        if (!pair || pair.maxSell === 0n) throw new Error("no liquidity");
+        const [dec, p] = await Promise.all([
+          readDecimals(pub, token),
+          preview({ sellToken: TOKENS.USDT, buyToken: token, sellAmount: one }),
+        ]);
+        if (p.status !== "preview" || !p.buyAmount) throw new Error("no quote");
+        return { ...c, live: true, rate: ratePerUnit(p.buyAmount, dec, one, usdtDec), maxUsdt: formatUnits(pair.maxSell, usdtDec) };
+      } catch {
+        return { ...c, live: false };
+      }
+    }),
+  );
+  const body = { asOf: new Date().toISOString(), corridors: rows };
+  corridorCache = { at: Date.now(), body };
+  return body;
+}
+
+// Self Agent ID: is a verified human behind this agent? Read from the
+// registry on both networks, cached because proofs change rarely.
+let selfCache: { at: number; body: Record<string, SelfStatus | null> } | undefined;
+async function selfInfo() {
+  if (selfCache && Date.now() - selfCache.at < 5 * 60_000) return selfCache.body;
+  const [mainnet, testnet] = await Promise.all(
+    (["mainnet", "testnet"] as const).map((n) => selfStatus(n, agentAddress).catch(() => null)),
+  );
+  selfCache = { at: Date.now(), body: { mainnet: mainnet ?? null, testnet: testnet ?? null } };
+  return selfCache.body;
+}
+
+function startRun(id: string) {
+  const feed = feeds.get(id) ?? [];
+  feeds.set(id, feed);
+  const log = (msg: string) => feed.push({ t: new Date().toISOString(), msg });
+  active.add(id);
+  log("run started");
+  runJob(id, liveRails(), { log })
+    .then((j) => log(`run finished: ${j.lines.filter((l) => l.status === "paid").length} of ${j.lines.length} paid`))
+    .catch((e) => log(`run stopped: ${(e as Error).message}`))
+    .finally(() => active.delete(id));
+}
+
+function parseApproval(job: Job, body: any) {
+  const ttlMinutes = Number(body.ttlMinutes ?? 15);
+  if (!Number.isInteger(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 120) throw new HttpError(400, "Expiry must be 1 to 120 minutes");
+  const cap = body.cap === undefined || body.cap === "" ? "" : String(body.cap).trim();
+  if (cap) {
+    try {
+      if (parseUnits(cap, job.usdtDecimals) <= 0n) throw new Error();
+    } catch {
+      throw new HttpError(400, "Cap is not a positive number");
+    }
+  }
+  return { cap, ttlMinutes };
+}
+
+function signIn(res: ServerResponse, status: number, body: unknown) {
+  return send(res, status, body, "application/json", { "Set-Cookie": sessionCookie(newSession()) });
+}
+
+async function route(req: IncomingMessage, res: ServerResponse) {
+  const url = new URL(req.url ?? "/", "http://local");
+  const path = url.pathname;
+  const get = req.method === "GET";
+  const post = req.method === "POST";
+
+  // A browser POST must come from our own page. The session cookie is
+  // SameSite=Strict already; this closes the gap for older browsers.
+  if (req.method !== "GET" && req.headers.origin && req.headers.origin !== origin()) {
+    return send(res, 403, { error: `Open this page at ${origin()}` });
+  }
+
+  if (get && (path === "/" || /^\/r\/[a-f0-9]{8}$/.test(path))) {
+    // Passkeys are bound to one address, so send other spellings of it
+    // (127.0.0.1 for localhost, say) to the one they were made for.
+    const want = new URL(origin()).host;
+    if (req.headers.host && req.headers.host !== want && !req.headers["x-forwarded-host"]) {
+      return send(res, 302, "", "text/plain", { Location: `${origin()}${path}` });
+    }
+    return send(res, 200, page, "text/html; charset=utf-8");
+  }
+  if (get && path === "/api/health") return send(res, 200, { ok: true });
+  if (get && (path === "/agent-registration.json" || path === "/.well-known/agent-registration.json")) {
+    return send(res, 200, registrationFile(process.env.ERC8004_AGENT_ID || undefined), "application/json", { "Access-Control-Allow-Origin": "*" });
+  }
+
+  if (get && path === "/api/info") {
+    // A slow Sepolia RPC must not hold up the balances: wait briefly, then
+    // answer with whatever Self status is cached.
+    const self = Promise.race([selfInfo(), new Promise<undefined>((r) => setTimeout(r, 1500))]).then((s) => s ?? selfCache?.body ?? null);
+    const [celoBal, usdt, dec, selfNow] = await Promise.all([
+      pub.getBalance({ address: agentAddress }),
+      pub.readContract({ address: TOKENS.USDT, abi: erc20Abi, functionName: "balanceOf", args: [agentAddress] }),
+      readDecimals(pub, TOKENS.USDT),
+      self,
+    ]);
+    return send(res, 200, {
+      agent: agentAddress,
+      usdt: formatUnits(usdt, dec),
+      celo: formatUnits(celoBal, 18),
+      self: selfNow,
+      erc8004: process.env.ERC8004_AGENT_ID || null,
+    });
+  }
+
+  if (get && path === "/api/corridors") return send(res, 200, await corridors());
+
+  // Shared receipt links. Same page, read only. An unapproved plan is
+  // private, so it looks the same as a job that does not exist.
+  const pr = path.match(/^\/api\/receipts\/([a-f0-9]{8})$/);
+  if (get && pr) {
+    let job: Job | undefined;
+    try {
+      job = loadJob(pr[1]!);
+    } catch {}
+    if (!job?.mandate) return send(res, 404, { error: "Receipt not found" });
+    return send(res, 200, { job: view(job, true) });
+  }
+
+  // Passkey sign in.
+  if (get && path === "/api/auth/state") return send(res, 200, { passkeys: passkeyCount() > 0, signedIn: signedIn(req) });
+  if (post && path === "/api/auth/login/options") return send(res, 200, await assertionOptions("login"));
+  if (post && path === "/api/auth/login/verify") {
+    await verifyAssertion((await readBody(req)).response, "login");
+    return signIn(res, 200, { ok: true });
+  }
+  if (post && path === "/api/auth/logout") {
+    endSession(cookie(req, SESSION_COOKIE));
+    return send(res, 200, { ok: true }, "application/json", { "Set-Cookie": sessionCookie("", true) });
+  }
+  // Enrolling a passkey needs the setup code, or an existing session to add
+  // a second device.
+  if (post && path.startsWith("/api/auth/register/")) {
+    if (!authed(req)) return send(res, 401, { error: "The setup code was not accepted" });
+    if (path === "/api/auth/register/options") return send(res, 200, await registrationOptions());
+    if (path === "/api/auth/register/verify") {
+      await verifyRegistration((await readBody(req)).response);
+      return signIn(res, 200, { ok: true });
+    }
+  }
+
+  if (!path.startsWith("/api/")) return send(res, 404, { error: "Not found" });
+  if (!authed(req)) return send(res, 401, { error: "Sign in required" });
+
+  if (get && path === "/api/contacts") return send(res, 200, { contacts: listContacts() });
+  if (post && path === "/api/contacts") {
+    try {
+      return send(res, 200, { contact: addContact(await readBody(req)) });
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, (e as Error).message);
+    }
+  }
+  const dc = path.match(/^\/api\/contacts\/([a-f0-9]{8})$/);
+  if (req.method === "DELETE" && dc) {
+    removeContact(dc[1]!);
+    return send(res, 200, { ok: true });
+  }
+
+  if (post && path === "/api/plan") {
+    const body = await readBody(req);
+    const unread: string[] = [];
+    let text: string;
+    if (typeof body.csv === "string") {
+      const r = csvToText(body.csv);
+      unread.push(...r.errors);
+      text = r.text;
+    } else text = typeof body.text === "string" ? body.text : "";
+    if (!text.trim()) throw new HttpError(400, unread.join(" ") || "Say who to pay");
+    if (text.length > 12_000) throw new HttpError(400, "Request too long");
+    const { lines, errors } = parseIntent(text, listContacts());
+    unread.push(...errors);
+    if (lines.length === 0) throw new HttpError(422, unread.join(" ") || "No payouts found");
+    if (lines.length > MAX_LINES) throw new HttpError(400, `At most ${MAX_LINES} payouts per plan`);
+    const job = await buildJob(text, lines, pub);
+    saveJob(job);
+    return send(res, 200, { job: view(job), unread });
+  }
+
+  const m = path.match(/^\/api\/jobs\/([a-f0-9]{8})(?:\/(approve)(?:\/(options))?)?$/);
+  if (!m) return send(res, 404, { error: "Not found" });
+  const id = m[1]!;
+
+  if (get && !m[2]) return send(res, 200, { job: view(loadJob(id)) });
+
+  // Approving asks for the passkey again. The challenge carries this job,
+  // cap and expiry, so the signature covers exactly this decision.
+  if (post && m[2] && m[3]) {
+    const job = loadJob(id);
+    if (job.mandate) throw new HttpError(409, "Already approved");
+    const ctx = { jobId: id, ...parseApproval(job, await readBody(req)) };
+    if (passkeyCount() === 0) return send(res, 200, { passkey: false });
+    return send(res, 200, { passkey: true, options: await assertionOptions("approve", ctx) });
+  }
+
+  if (post && m[2]) {
+    const body = await readBody(req);
+    const job = loadJob(id);
+    let approval: { cap: string; ttlMinutes: number };
+    let approvedBy = "owner (setup code)";
+    if (passkeyCount() > 0) {
+      if (!body.assertion) throw new HttpError(401, "Approve with your passkey");
+      const { passkey, ctx } = await verifyAssertion(body.assertion, "approve");
+      if (!ctx || ctx.jobId !== id) throw new HttpError(401, "That passkey approval was for a different plan");
+      approval = ctx;
+      approvedBy = `owner (passkey ${passkey.id.slice(0, 8)})`;
+    } else {
+      approval = parseApproval(job, body);
+    }
+    try {
+      approve(job, {
+        approvedBy,
+        ttlMinutes: approval.ttlMinutes,
+        capUsdt: approval.cap ? parseUnits(approval.cap, job.usdtDecimals) : undefined,
+      });
+    } catch (e) {
+      throw new HttpError(409, (e as Error).message);
+    }
+    saveJob(job);
+    if (!active.has(id)) startRun(id);
+    return send(res, 202, { job: view(loadJob(id)) });
+  }
+
+  return send(res, 405, { error: "Method not allowed" });
+}
+
+createServer((req, res) => {
+  route(req, res).catch((e) => {
+    const status = e instanceof HttpError ? e.status : e instanceof AuthError ? 401 : /not found/i.test(e?.message) ? 404 : 500;
+    // Internal errors stay in the server log. The page gets a short message.
+    if (status === 500) console.error(e);
+    send(res, status, { error: status === 500 ? "Something went wrong, check the server log" : e.message });
+  });
+}).listen(PORT, HOST, () => console.log(`payout agent on ${origin()} (listening ${HOST}:${PORT}), agent ${agentAddress}`));
