@@ -1,0 +1,45 @@
+# Payout Agent on the shared Lighthouse box: one small Node process, no database.
+#   cd /opt/payout-agent/deploy/lighthouse && docker compose up -d --build
+# The port is published on localhost only. The public way in is Caddy, over
+# the plague_default network.
+name: payout-agent
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: payout-agent-api
+    # Secrets come from .env next to this file, never from this file.
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 8787
+      DATA_ROOT: /app/data
+      DATA_DIR: /app/data/jobs
+      # Keeps the heap well inside the container limit.
+      NODE_OPTIONS: --max-old-space-size=160
+    volumes:
+      - payout_data:/app/data
+    ports:
+      - "127.0.0.1:8787:8787"
+    networks:
+      default:
+      plague:
+        aliases: [payout-agent-api]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8787/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 256m
+    cpus: 0.5
+    restart: unless-stopped
+
+networks:
+  plague:
+    external: true
+    name: plague_default
+
+volumes:
+  payout_data:

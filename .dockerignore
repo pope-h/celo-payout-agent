@@ -1,0 +1,11 @@
+node_modules
+dist
+data
+.env
+.env.*
+!.env.example
+deploy/lighthouse/.env
+.git
+test
+*.md
+.DS_Store
