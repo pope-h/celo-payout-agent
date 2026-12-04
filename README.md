@@ -1,3 +1,123 @@
-# celo-payout-agent
+# Payout Agent
 
-Agent that pays people in their own currency on Celo, converting through Textile FX.
+Pay people in their own currency on Celo. You say who to pay and how much in naira, reais, pesos or rupiah. The agent prices every payout live on Textile FX, refuses what the market cannot fill, waits for you to approve with a passkey, converts USD₮ and pays each wallet. Then it writes a receipt that shows the rate it actually got.
+
+**Live:** https://payout.zplague.xyz · **A real receipt:** https://payout.zplague.xyz/r/0809d1ed
+
+Built for the Celo *Agents Open for Business* hackathon, Track 1: Stablecoin Corridors.
+
+## What it does
+
+```
+"Ada 1,500 NGN"          plan              approve             settle              receipt
+ or a CSV file   ──▶  price each line  ──▶  passkey signs  ──▶  swap USD₮ on   ──▶  rate captured,
+ or contacts          on live depth,       plan + cap +        Textile, pay        Celoscan links,
+                      refuse the rest      expiry              each wallet         ERC-8021 tag
+```
+
+1. **Describe.** Type one payout per line, upload a spreadsheet saved as CSV, or pick saved contacts. A contact is a name for a wallet, so "Ada 1,500 NGN" is enough.
+2. **Plan.** Each line is checked: currency, address checksum, amount against the token's real decimals, and a live Textile preview against current depth. Lines that cannot be filled are refused with a plain reason before you see a total.
+3. **Approve.** You set a spending cap and an expiry, then confirm with your passkey (Face ID, Touch ID or device PIN). The passkey signs a challenge bound to this plan, this cap and this expiry, so the approval cannot be reused for anything else.
+4. **Settle.** For each line the agent takes a firm Textile quote for the exact amount the recipient should get, checks it against the mandate, swaps and pays. Every transaction carries our ERC-8021 tag.
+5. **Receipt.** Each line records the quote id, captured rate, cost, fee and both transactions. Share a read-only link that shows only what is already public on chain: no names and no request text.
+
+## Corridors
+
+USD₮ to cNGN (Nigeria), wBRL (Brazil), wARS (Argentina) and IDRX (Indonesia) on Celo mainnet, through Textile FX's RFQ marketplace. Decimals differ by token (6, 18 and 2) and are always read from the contract, never assumed. The page shows each corridor's live rate and depth.
+
+## Hackathon requirements
+
+| Requirement | Where |
+|---|---|
+| Celo mainnet, Textile FX conversion in a listed corridor | Proof swap [0xbd40e823…](https://celoscan.io/tx/0xbd40e823108fa8162d48c74e71f52c75a3d032a4785e10018341c295f532e192), plus the payout run below |
+| ERC-8021 tag on every counted transaction, from the first | Code `celo_5f1040dc26ca` = `codeFromRepo("pope-h/celo-payout-agent")`. Appended in [`src/attribution.ts`](src/attribution.ts) to every swap, transfer and registration, and checked with `verifyTx` after each one |
+| ERC-8004 identity | Agent **10255** on the Identity Registry `0x8004A169…a432`, owned by the agent wallet. [Register](https://celoscan.io/tx/0x50c63be06a45a17b9eb50d43690ca3ca061f70eda5c1e63ea27508264a915824), [update](https://celoscan.io/tx/0xceb228e7bdb438a219978824cffb7d4509f6c5f02cf5c5caec35e3523a427cf3). Registration file also served at [/.well-known/agent-registration.json](https://payout.zplague.xyz/.well-known/agent-registration.json) |
+| Self Agent ID (recommended) | Registered and verified on Celo Sepolia, see below |
+| Public repo, no keys | This repository. Keys live only in `.env`, which is ignored |
+
+### The first real payout run
+
+Job `0809d1ed`: 1,500 cNGN and 6 wBRL to two wallets, 2.091508 USD₮ spent, every transaction tagged.
+
+| Line | Conversion | Payment |
+|---|---|---|
+| 1,500 cNGN at 1,446.5667 per USD₮ | [0xd6da9a27…](https://celoscan.io/tx/0xd6da9a27ee287bfe6cb362945628b41bccaa8f16bf2ac9863d4e43a0a8458d40) | [0xec8a27be…](https://celoscan.io/tx/0xec8a27bead05eda56756c86b8212f613891056b356b68a38ffbf8a47d5f97804) |
+| 6 wBRL at 5.6895 per USD₮ | [0x8dbea954…](https://celoscan.io/tx/0x8dbea9546cd87eaab4ecad5bba11f349be38b49c6df9f731f49644e4fec9bd23) | [0x5cbf8824…](https://celoscan.io/tx/0x5cbf8824fe7b9aadb0dee750e8be1bc428b0f6c2ad35ab2b85c27bdd546f1b9e) |
+
+Running the same job again sent nothing: each line is swapped once and paid once.
+
+### Self Agent ID
+
+Self Agent ID ties an agent's key to a passport proof made on the owner's phone, so anyone can check that a real, unique person stands behind the agent. Here it is bound to the **wallet that actually pays**, not a fresh key:
+
+- The SDK quickstart creates a new key on Self's server, so we do not use it. [`scripts/self-register.ts`](scripts/self-register.ts) uses the SDK's lower level pieces instead: it signs the registry challenge locally with the agent's key and hands Self only the address and a signature. The key never leaves the machine.
+- **Verified on Celo Sepolia** with a Self test passport: agent #117, [registration tx](https://celo-sepolia.blockscout.com/tx/0x35308ec3d4ec124ce2ab0a53ada68db2e6b9cc697b6ae7a262cd983790fc064b). The identity NFT is owned by `0x376D…84FD`, the paying wallet.
+- **Mainnet is blocked for now:** the Self app does not support Nigerian passports yet and shows "Coming Soon". When it does, `self-register.ts mainnet` and one scan finish the job.
+- The page reads both registries live. The treasury card shows the Sepolia test badge today and switches to a "Human-backed" badge by itself once a mainnet proof exists.
+
+## Why it is safe to let it move money
+
+- **A mandate, not a blank cheque.** Approval fixes a plan hash over the recipients, tokens and amounts, plus a spending cap and an expiry. Before every swap the agent checks that the plan was not changed, the recipient and token are in the mandate, the quote delivers at least the planned amount, the spend stays under the cap, and the mandate has not expired.
+- **The owner's passkey signs the decision.** The approval challenge is single use, expires in three minutes and carries the job, cap and expiry. The server uses those signed values, not whatever the browser sends next.
+- **Spend is reserved before broadcast.** If a swap reverts, the reservation is released and nothing else changes.
+- **Nothing ambiguous is retried blindly.** Each line moves through `planned → submitting_swap → swapped → submitting_transfer → paid`. A send whose outcome is unknown becomes `needs_review` and waits for a human.
+- **Amounts come from the chain.** Received amounts are read from `Transfer` logs in the receipt, not from a balance read that a public RPC may serve stale.
+- **Quotes are checked, not trusted.** The agent rejects a quote made out to another taker, one that would charge more than its sell amount, deliver less than requested or carry a non-zero value, and never sends one that is about to expire.
+
+## Made for people who do not live in crypto
+
+- **Passkey sign in.** No password, no wallet extension, no seed phrase. A setup code from the server's environment enrols the first passkey and can replace a lost one.
+- **Contacts and CSV.** Pay by name. Upload the spreadsheet you already have; columns can be in any order, and bad rows are skipped with a reason.
+- **Plain language.** Refusals say what happened and what to do ("No maker can fill this size right now… Try a smaller amount"), not error codes.
+- **Shareable receipts.** A read-only link for the recipient, the accountant or a judge.
+
+## Run it
+
+Node 20 or newer.
+
+```sh
+npm install
+cp .env.example .env     # AGENT_PRIVATE_KEY, ATTRIBUTION_CODE, OWNER_TOKEN (openssl rand -hex 24)
+npm test                 # 33 tests, no network
+npm run build && npm start
+```
+
+Open **http://localhost:8787** (passkeys do not accept `127.0.0.1`), enter `OWNER_TOKEN` as the setup code and save a passkey.
+
+Also useful:
+
+```sh
+npm run preview -- cNGN 1                                          # unsigned depth check and quote, no key needed
+node --env-file=.env --import tsx scripts/check-wallet.ts          # address and balances, never the key
+npm run agent -- plan "Ada 0x... 1500 NGN"                         # the same agent from the command line
+node --env-file=.env --import tsx scripts/erc8004.ts register      # simulates, add --send to broadcast
+node --env-file=.env --import tsx scripts/self-register.ts testnet # Self Agent ID QR flow
+```
+
+Deployment notes for a small shared server are in [`deploy/lighthouse/README.md`](deploy/lighthouse/README.md): one container, 256 MB cap, about 60 to 90 MB in use.
+
+## How the code is laid out
+
+| File | Role |
+|---|---|
+| `src/textile.ts` | Textile FX v2: levels, unsigned preview, firm quote with an EIP-712 taker proof |
+| `src/plan.ts`, `src/csv.ts`, `src/contacts.ts` | Read text, CSV and contacts; validate and price every line |
+| `src/mandate.ts` | Plan hash, cap, expiry and the single check before any swap |
+| `src/agent.ts` | The run: resumable, idempotent, holds anything ambiguous for review |
+| `src/execute.ts` | The only code that signs or sends |
+| `src/attribution.ts` | ERC-8021 suffix on every transaction |
+| `src/auth.ts` | Passkeys, single use challenges, sessions |
+| `src/server.ts`, `public/index.html` | API and the owner page, no framework |
+| `src/self.ts`, `src/erc8004.ts` | Identity: Self registry reads, ERC-8004 registration file |
+
+## Honest limits
+
+- **Recipients need a Celo wallet.** Paying someone who only has a bank account needs an off-ramp, which is the natural next step.
+- **Depth moves.** Textile has no partial fills: if no maker covers a size, there is no quote. wBRL depth has swung from about $1,400 to under $10 during the event. The agent refuses such lines instead of guessing.
+- **One owner per deployment.** Each deployment has one wallet and one owner. That is deliberate, since the mandate only ever governs that owner's money.
+- **Fee.** Textile states a 1 bp taker fee. We measured about 2 bp (0.0002 USD₮ per 1 USD₮), and receipts show the actual fee per line.
+- `npm audit` flags issues in dev-only packages (the test runner, and `ws` through `ethers` in the Self SDK). None of them ship in the server image. The Self SDK is BUSL-1.1 licensed and used only by the registration script.
+
+## Provenance
+
+Every line in this repository was written during the hackathon. It is a standalone agent with no code from other projects. It is designed so a payroll or treasury platform can call it as its cross-border payout rail, with the platform supplying the user directory and the agent supplying pricing, mandate checks, settlement and receipts.
