@@ -21,8 +21,9 @@ services:
       NODE_OPTIONS: --max-old-space-size=160
     volumes:
       - payout_data:/app/data
+    # 8787 on the host belongs to Outbreak, so this app publishes on 8790.
     ports:
-      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:8790:8787"
     networks:
       default:
       plague:

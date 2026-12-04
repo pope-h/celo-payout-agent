@@ -1,13 +1,13 @@
 # Payout Agent on the Lighthouse box
 
-Built on the box from a clone of this repository, as for the other apps there. One Node process, capped at 256 MB, with jobs, contacts and passkeys on a small volume. No database.
+Built on the box from a clone of this repository, as for the other apps there. One Node process, capped at 256 MB, with jobs, contacts and passkeys on a small volume. No database. Published on 127.0.0.1:8790, because 8787 is Outbreak's.
 
 ```sh
 git clone https://github.com/pope-h/celo-payout-agent.git /opt/payout-agent
 cd /opt/payout-agent/deploy/lighthouse
 cp .env.example .env && chmod 600 .env && nano .env   # AGENT_PRIVATE_KEY, OWNER_TOKEN, PUBLIC_ORIGIN
 docker compose up -d --build
-curl -s 127.0.0.1:8787/api/health
+curl -s 127.0.0.1:8790/api/health
 ```
 
 Update: `cd /opt/payout-agent && git pull && cd deploy/lighthouse && docker compose up -d --build`.
