@@ -1,0 +1,179 @@
+import { assertWithinMandate, MandateError } from "./mandate.js";
+import { saveJob, loadJob } from "./store.js";
+import { isFresh, ratePerUnit, type FirmQuote } from "./textile.js";
+import { TOKENS } from "./tokens.js";
+import type { Job, Line, Rails } from "./types.js";
+
+export interface RunOptions {
+  retryDelayMs?: number;
+  log?: (msg: string) => void;
+}
+
+const running = new Set<string>();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Pays every approved line. Safe to call again after a crash or a replay:
+// a line is only ever swapped once and only ever paid once. Anything
+// ambiguous becomes needs_review and is never retried automatically.
+export async function runJob(id: string, rails: Rails, opts: RunOptions = {}): Promise<Job> {
+  if (running.has(id)) throw new Error("Job is already running");
+  running.add(id);
+  const log = opts.log ?? (() => {});
+  try {
+    const job = loadJob(id);
+    if (!job.mandate) throw new MandateError("no approved mandate");
+    for (const line of job.lines) {
+      if (line.status === "paid" || line.status === "refused" || line.status === "needs_review") continue;
+      try {
+        await processLine(job, line, rails, opts.retryDelayMs ?? 1500, log);
+      } catch (e) {
+        // Unexpected error. If a broadcast may have happened, hold for review.
+        const unsafe = line.status === "submitting_swap" || line.status === "submitting_transfer";
+        line.status = unsafe ? "needs_review" : "failed";
+        line.error = (e as Error).message;
+      }
+      saveJob(job);
+      log(`line ${line.index}: ${line.status}${line.error ? ` (${line.error})` : ""}`);
+    }
+    return job;
+  } finally {
+    running.delete(id);
+  }
+}
+
+function fail(line: Line, reason: string): false {
+  line.status = "failed";
+  line.error = reason;
+  return false;
+}
+
+async function processLine(job: Job, line: Line, rails: Rails, retryDelayMs: number, log: (m: string) => void) {
+  line.error = undefined;
+
+  if (line.status === "planned" || line.status === "failed") {
+    if (!(await swap(job, line, rails, retryDelayMs, log))) return;
+  } else if (line.status === "submitting_swap") {
+    if (!line.swapHash) return hold(line, "swap may have been broadcast without a recorded hash, check the wallet on chain");
+    await settleSwap(job, line, rails);
+  }
+
+  if (line.status === "swapped") {
+    await pay(job, line, rails, log);
+  } else if (line.status === "submitting_transfer") {
+    if (!line.transferHash) return hold(line, "transfer may have been broadcast without a recorded hash, check the wallet on chain");
+    await settleTransfer(line, rails);
+  }
+}
+
+function hold(line: Line, reason: string) {
+  line.status = "needs_review";
+  line.error = reason;
+}
+
+async function swap(job: Job, line: Line, rails: Rails, retryDelayMs: number, log: (m: string) => void): Promise<boolean> {
+  line.attempts += 1;
+  log(`line ${line.index}: quoting ${line.symbol} on Textile`);
+  let quote: FirmQuote | undefined;
+  let reason = "";
+  for (let i = 0; i < 3 && !quote; i++) {
+    const r = await rails.quote({ sellToken: TOKENS.USDT, buyToken: line.token, buyAmount: line.amountOut });
+    if (r.status === "quoted") quote = r.quote;
+    else {
+      reason = r.reason;
+      log(`line ${line.index}: no quote (${reason}), retrying`);
+      await sleep(Math.min(r.retryAfterMs ?? retryDelayMs, 5_000));
+    }
+  }
+  if (!quote) return fail(line, `no_quote: ${reason}. Try a smaller amount`);
+
+  try {
+    assertWithinMandate(job, line, quote, rails.now());
+  } catch (e) {
+    return fail(line, `mandate: ${(e as Error).message}`);
+  }
+  if (!isFresh(quote, 8_000, rails.now())) return fail(line, "stale_quote");
+
+  try {
+    line.approvalHash = await rails.ensureAllowance(quote);
+  } catch (e) {
+    return fail(line, `approval failed: ${(e as Error).message}`);
+  }
+  // A slow approval can eat the quote window. Never send on a lapsed quote.
+  if (!isFresh(quote, 2_000, rails.now())) return fail(line, "quote expired during approval");
+
+  // Capture the rate, reserve the spend and record intent before broadcasting.
+  line.quoteId = quote.rfqId;
+  line.takerPays = quote.takerPays;
+  line.feeAmount = quote.feeAmount;
+  line.buyAmount = quote.buyAmount;
+  line.quoteExpiresAt = quote.expiresAt.toISOString();
+  line.rate = ratePerUnit(quote.buyAmount, line.decimals, quote.takerPays, job.usdtDecimals);
+  job.mandate!.spentUsdt += quote.takerPays;
+  line.status = "submitting_swap";
+  line.swapHash = undefined;
+  saveJob(job);
+  log(`line ${line.index}: quote ${quote.rfqId} accepted at ${line.rate} ${line.symbol} per USDT, sending swap`);
+
+  try {
+    line.swapHash = await rails.sendSwap(quote);
+  } catch (e) {
+    hold(line, `swap send failed, outcome unknown: ${(e as Error).message}`);
+    return false;
+  }
+  saveJob(job);
+  log(`line ${line.index}: swap sent ${line.swapHash}`);
+  await settleSwap(job, line, rails);
+  return (line.status as string) === "swapped";
+}
+
+async function settleSwap(job: Job, line: Line, rails: Rails) {
+  let r;
+  try {
+    r = await rails.confirmSwap(line.swapHash!, line.token);
+  } catch (e) {
+    return hold(line, `could not confirm swap ${line.swapHash}: ${(e as Error).message}`);
+  }
+  if (!r.ok) {
+    // A reverted swap moved no funds, so release the reserved spend.
+    job.mandate!.spentUsdt -= line.takerPays ?? 0n;
+    line.revertedSwapHash = line.swapHash;
+    line.swapHash = undefined;
+    return fail(line, "swap reverted on chain");
+  }
+  line.received = r.received;
+  line.swapTag = await rails.tagOf(line.swapHash!).catch(() => null);
+  if (r.received < line.amountOut) return hold(line, "swap delivered less than planned");
+  line.status = "swapped";
+}
+
+async function pay(job: Job, line: Line, rails: Rails, log: (m: string) => void) {
+  line.status = "submitting_transfer";
+  line.transferHash = undefined;
+  saveJob(job);
+  log(`line ${line.index}: paying ${line.recipient}`);
+  try {
+    line.transferHash = await rails.sendTransfer(line.token, line.recipient, line.amountOut);
+  } catch (e) {
+    return hold(line, `transfer send failed, outcome unknown: ${(e as Error).message}`);
+  }
+  await settleTransfer(line, rails);
+}
+
+async function settleTransfer(line: Line, rails: Rails) {
+  let ok: boolean;
+  try {
+    ok = await rails.confirmTransfer(line.transferHash!, line.token, line.recipient, line.amountOut);
+  } catch (e) {
+    return hold(line, `could not confirm transfer ${line.transferHash}: ${(e as Error).message}`);
+  }
+  if (!ok) {
+    // Funds are still in the wallet, so the next run retries only the transfer.
+    line.status = "swapped";
+    line.error = "transfer reverted on chain";
+    line.transferHash = undefined;
+    return;
+  }
+  line.transferTag = await rails.tagOf(line.transferHash!).catch(() => null);
+  line.status = "paid";
+  line.paidAt = new Date(rails.now()).toISOString();
+}
