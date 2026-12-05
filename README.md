@@ -1,25 +1,29 @@
 # Payout Agent
 
-Pay people in their own currency on Celo. You say who to pay and how much in naira, reais, pesos or rupiah. The agent prices every payout live on Textile FX, refuses what the market cannot fill, waits for you to approve with a passkey, converts USD₮ and pays each wallet. Then it writes a receipt that shows the rate it actually got.
+Pay people in their own currency on Celo. You say who to pay and how much in naira, reais, pesos or rupiah. The agent prices every payout live on Textile FX, refuses what the market cannot fill, waits for you to approve with a passkey, pulls only what that plan needs from your Altana smart agentic wallet, converts USD₮ and pays each wallet. Then it writes a receipt that shows the rate it actually got.
 
-**Live:** https://payout.zplague.xyz · **A real receipt:** https://payout.zplague.xyz/r/0809d1ed
+**Live:** https://payout.zplague.xyz (click *Try it as a guest* to price real payouts without signing in) · **A real receipt:** https://payout.zplague.xyz/r/0809d1ed
 
-Built for the Celo *Agents Open for Business* hackathon, Track 1: Stablecoin Corridors.
+Built for the Celo *Agents Open for Business* hackathon, entered in **Track 1: Stablecoin Corridors** (Textile FX) and **Track 4: Altana Smart Agentic Wallets**.
 
 ## What it does
 
 ```
-"Ada 1,500 NGN"          plan              approve             settle              receipt
- or a CSV file   ──▶  price each line  ──▶  passkey signs  ──▶  swap USD₮ on   ──▶  rate captured,
- or contacts          on live depth,       plan + cap +        Textile, pay        Celoscan links,
-                      refuse the rest      expiry              each wallet         ERC-8021 tag
+"Ada 1,500 NGN"        plan             approve           fund               settle            receipt
+ or a CSV file  ──▶  price each line ──▶ passkey signs ──▶ pull from the  ──▶ swap USD₮ on  ──▶ pull, rate,
+ or contacts         on live depth,      plan + cap +      owner's Altana     Textile, pay      Celoscan links,
+                     refuse the rest     expiry            wallet, capped     each wallet       ERC-8021 tag
+                                                           per day on chain
 ```
 
 1. **Describe.** Type one payout per line, upload a spreadsheet saved as CSV, or pick saved contacts. A contact is a name for a wallet, so "Ada 1,500 NGN" is enough.
 2. **Plan.** Each line is checked: currency, address checksum, amount against the token's real decimals, and a live Textile preview against current depth. Lines that cannot be filled are refused with a plain reason before you see a total.
 3. **Approve.** You set a spending cap and an expiry, then confirm with your passkey (Face ID, Touch ID or device PIN). The passkey signs a challenge bound to this plan, this cap and this expiry, so the approval cannot be reused for anything else.
-4. **Settle.** For each line the agent takes a firm Textile quote for the exact amount the recipient should get, checks it against the mandate, swaps and pays. Every transaction carries our ERC-8021 tag.
-5. **Receipt.** Each line records the quote id, captured rate, cost, fee and both transactions. Share a read-only link that shows only what is already public on chain: no names and no request text.
+4. **Fund.** The agent tops itself up from the owner's Altana wallet to what the plan may still spend, under a session key the chain limits to USD₮ transfers, a daily amount and an expiry. If the pull does not confirm, nothing is sent.
+5. **Settle.** For each line the agent takes a firm Textile quote for the exact amount the recipient should get, checks it against the mandate, swaps and pays. Every transaction it sends carries our ERC-8021 tag.
+6. **Receipt.** The receipt records the Altana pull, and for each line the quote id, captured rate, cost, fee and both transactions. Share a read-only link that shows only what is already public on chain: no names and no request text.
+
+The owner can **discard** a draft, or **cancel** an approved plan at any point: every payout nothing has been sent for stops at once, and one already on chain finishes, so money is never left converted and unpaid.
 
 ## Corridors
 
@@ -32,6 +36,7 @@ USD₮ to cNGN (Nigeria), wBRL (Brazil), wARS (Argentina) and IDRX (Indonesia) o
 | Celo mainnet, Textile FX conversion in a listed corridor | Proof swap [0xbd40e823…](https://celoscan.io/tx/0xbd40e823108fa8162d48c74e71f52c75a3d032a4785e10018341c295f532e192), plus the payout run below |
 | ERC-8021 tag on every counted transaction, from the first | Code `celo_5f1040dc26ca` = `codeFromRepo("pope-h/celo-payout-agent")`. Appended in [`src/attribution.ts`](src/attribution.ts) to every swap, transfer and registration, and checked with `verifyTx` after each one |
 | ERC-8004 identity | Agent **10255** on the Identity Registry `0x8004A169…a432`, owned by the agent wallet. [Register](https://celoscan.io/tx/0x50c63be06a45a17b9eb50d43690ca3ca061f70eda5c1e63ea27508264a915824), [update](https://celoscan.io/tx/0xceb228e7bdb438a219978824cffb7d4509f6c5f02cf5c5caec35e3523a427cf3). Registration file also served at [/.well-known/agent-registration.json](https://payout.zplague.xyz/.well-known/agent-registration.json) |
+| Altana smart agentic wallet (Track 4) | The treasury sits in the owner's Altana wallet; the agent's key holds a session limited to USD₮ transfers, 20 USD₮ a day, expiring Dec 12. [Grant](https://celoscan.io/tx/0x71b711a3773dafc38560b958bbc3d633507ce67967cd0d25e2cb7942f6daf1ad), see below |
 | Self Agent ID (recommended) | Registered and verified on Celo Sepolia, see below |
 | Public repo, no keys | This repository. Keys live only in `.env`, which is ignored |
 
@@ -45,6 +50,16 @@ Job `0809d1ed`: 1,500 cNGN and 6 wBRL to two wallets, 2.091508 USD₮ spent, eve
 | 6 wBRL at 5.6895 per USD₮ | [0x8dbea954…](https://celoscan.io/tx/0x8dbea9546cd87eaab4ecad5bba11f349be38b49c6df9f731f49644e4fec9bd23) | [0x5cbf8824…](https://celoscan.io/tx/0x5cbf8824fe7b9aadb0dee750e8be1bc428b0f6c2ad35ab2b85c27bdd546f1b9e) |
 
 Running the same job again sent nothing: each line is swapped once and paid once.
+
+### Altana smart agentic wallet
+
+The agent should never hold more than one plan's worth of money, and a stolen server should never be able to empty the treasury. Altana makes that an on-chain guarantee instead of a promise in our code.
+
+- **The treasury is the owner's.** It lives in the owner's Altana wallet `0x99AE…B660`. The agent's own key, `0x376D…84FD`, holds a session on it that the Altana account contract enforces: it may call `transfer` on USD₮ and nothing else, up to **20 USD₮ a day**, until **Dec 12**. The owner revokes it in one transaction; expiry needs none. [Grant tx](https://celoscan.io/tx/0x71b711a3773dafc38560b958bbc3d633507ce67967cd0d25e2cb7942f6daf1ad).
+- **The agent pulls per plan.** Before quoting, it tops itself up to the plan's remaining cap and confirms the amount from the chain's `Transfer` logs, not the relay's word. The page shows the Altana balance and today's limit left. Approval is refused before the passkey prompt when the wallet or today's limit cannot cover the plan.
+- **The admin key never touches the server.** The owner grants and revokes from their own machine with [`scripts/altana.ts`](scripts/altana.ts). The server keeps only the session's public half, re-attached to the agent's key at load. The session key is the agent's existing key, so no new key is ever generated.
+- **Why Textile swaps stay on the agent's key.** Textile checks a quote's taker signature on its own servers. A smart wallet signs through ERC-1271, which Altana allows only for contracts approved in advance, so the swap runs from the agent's wallet after the pull. That keeps the Track 1 flow exactly as proven.
+- **Setup notes.** Altana upgrades the admin account in place with one authorization signed for every chain at nonce 0, so the admin must be a fresh account; the script refuses a used one with a clear message. Registering the session key on Celo cost about 22 CELO, once. Each pull costs about 0.009 USD₮ in relay fees.
 
 ### Self Agent ID
 
@@ -62,6 +77,8 @@ Self Agent ID ties an agent's key to a passport proof made on the owner's phone,
 - **Spend is reserved before broadcast.** If a swap reverts, the reservation is released and nothing else changes.
 - **Nothing ambiguous is retried blindly.** Each line moves through `planned → submitting_swap → swapped → submitting_transfer → paid`. A send whose outcome is unknown becomes `needs_review` and waits for a human.
 - **Amounts come from the chain.** Received amounts are read from `Transfer` logs in the receipt, not from a balance read that a public RPC may serve stale.
+- **The treasury is capped on chain.** The agent holds only a float; the rest sits in the owner's Altana wallet behind a session that allows USD₮ transfers only, up to a daily limit, until an expiry.
+- **The owner can stop it.** Discard a draft, or cancel an approved plan: the run checks for a cancel before every line and again just before broadcasting a swap.
 - **Quotes are checked, not trusted.** The agent rejects a quote made out to another taker, one that would charge more than its sell amount, deliver less than requested or carry a non-zero value, and never sends one that is about to expire.
 
 ## Made for people who do not live in crypto
@@ -70,6 +87,7 @@ Self Agent ID ties an agent's key to a passport proof made on the owner's phone,
 - **Contacts and CSV.** Pay by name. Upload the spreadsheet you already have; columns can be in any order, and bad rows are skipped with a reason.
 - **Plain language.** Refusals say what happened and what to do ("No maker can fill this size right now… Try a smaller amount"), not error codes.
 - **Shareable receipts.** A read-only link for the recipient, the accountant or a judge.
+- **Guest mode.** Anyone can try the real pricing path without signing in: type payouts or upload a CSV and see live Textile prices, depth checks and refusals. Only the owner can approve; guest plans are never saved, never see the owner's contacts, and are rate limited. Guests also see the recent payouts that reached the chain, without names, each linking to its public receipt.
 
 ## Run it
 
@@ -78,7 +96,7 @@ Node 20 or newer.
 ```sh
 npm install
 cp .env.example .env     # AGENT_PRIVATE_KEY, ATTRIBUTION_CODE, OWNER_TOKEN (openssl rand -hex 24)
-npm test                 # 33 tests, no network
+npm test                 # 40 tests, no network
 npm run build && npm start
 ```
 
@@ -94,7 +112,17 @@ node --env-file=.env --import tsx scripts/erc8004.ts register      # simulates, 
 node --env-file=.env --import tsx scripts/self-register.ts testnet # Self Agent ID QR flow
 ```
 
-Deployment notes for a small shared server are in [`deploy/lighthouse/README.md`](deploy/lighthouse/README.md): one container, 256 MB cap, about 60 to 90 MB in use.
+The Altana allowance is optional; without it the agent spends what its own wallet holds. To set it up, put the owner's own fresh key in `ALTANA_ADMIN_KEY` on the owner's machine (never on the server), then:
+
+```sh
+node --env-file=.env --import tsx scripts/altana.ts wallet                          # address and balances to fund
+node --env-file=.env --import tsx scripts/altana.ts grant --limit 20 --days 7       # simulates, add --send
+node --env-file=.env --import tsx scripts/altana.ts revoke                          # simulates, add --send
+```
+
+`grant` saves `data/altana-session.json`, which holds no key; copy it to the server's data volume.
+
+Deployment notes for a small shared server are in [`deploy/lighthouse/README.md`](deploy/lighthouse/README.md): one container, 256 MB cap, about 70 to 95 MB in use. The Altana SDK loads only when funds are pulled.
 
 ## How the code is laid out
 
@@ -108,6 +136,7 @@ Deployment notes for a small shared server are in [`deploy/lighthouse/README.md`
 | `src/attribution.ts` | ERC-8021 suffix on every transaction |
 | `src/auth.ts` | Passkeys, single use challenges, sessions |
 | `src/server.ts`, `public/index.html` | API and the owner page, no framework |
+| `src/altana.ts`, `scripts/altana.ts` | The Altana allowance: the agent's pull, and the owner's grant and revoke |
 | `src/self.ts`, `src/erc8004.ts` | Identity: Self registry reads, ERC-8004 registration file |
 
 ## Honest limits
@@ -116,6 +145,7 @@ Deployment notes for a small shared server are in [`deploy/lighthouse/README.md`
 - **Depth moves.** Textile has no partial fills: if no maker covers a size, there is no quote. wBRL depth has swung from about $1,400 to under $10 during the event. The agent refuses such lines instead of guessing.
 - **One owner per deployment.** Each deployment has one wallet and one owner. That is deliberate, since the mandate only ever governs that owner's money.
 - **Fee.** Textile states a 1 bp taker fee. We measured about 2 bp (0.0002 USD₮ per 1 USD₮), and receipts show the actual fee per line.
+- **Altana transactions carry the tag inside, not at the end.** The Altana relay submits the transaction and pays its gas, and Altana places the `altana,celo_5f1040dc26ca` tag on an inner call, so `verifyTx` on the outer transaction finds none. Our counted activity is the agent's own Textile swaps and transfers, which carry the tag at the end as the standard expects.
 - `npm audit` flags issues in dev-only packages (the test runner, and `ws` through `ethers` in the Self SDK). None of them ship in the server image. The Self SDK is BUSL-1.1 licensed and used only by the registration script.
 
 ## Provenance
