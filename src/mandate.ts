@@ -23,6 +23,7 @@ export function approve(
   job: Job,
   opts: { approvedBy: string; ttlMinutes: number; capUsdt?: bigint; now?: number },
 ): Job {
+  if (job.cancelledAt) throw new MandateError("This plan was cancelled. Create a new one");
   const live = job.lines.filter((l) => l.status === "planned");
   if (live.length === 0) throw new MandateError("Nothing to approve: every line was refused");
   if (job.mandate) throw new MandateError("Job already has a mandate. Create a new plan to change it");
@@ -45,6 +46,7 @@ export function approve(
 export function assertWithinMandate(job: Job, line: Line, quote: FirmQuote, nowMs: number): void {
   const m = job.mandate;
   if (!m) throw new MandateError("no approved mandate");
+  if (job.cancelledAt) throw new MandateError("the owner cancelled this plan");
   if (nowMs >= Date.parse(m.expiresAt)) throw new MandateError("mandate expired");
   if (hashPlan(job, m.capUsdt, m.expiresAt) !== m.planHash)
     throw new MandateError("plan was changed after approval");

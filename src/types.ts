@@ -9,7 +9,8 @@ export type LineStatus =
   | "swapped" // USDT converted, transfer still to do
   | "submitting_transfer"
   | "paid"
-  | "needs_review"; // ambiguous, a human checks the chain before any retry
+  | "needs_review" // ambiguous, a human checks the chain before any retry
+  | "cancelled"; // the owner stopped it before anything was sent for it
 
 export interface Line {
   index: number;
@@ -69,6 +70,7 @@ export interface Job {
   lines: Line[];
   mandate?: Mandate;
   funding?: Funding[];
+  cancelledAt?: string;
 }
 
 // Everything that touches the chain or Textile. Faked in tests.

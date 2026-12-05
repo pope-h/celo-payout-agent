@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { runJob } from "../src/agent.js";
+import { cancelLines, requestCancel, runJob } from "../src/agent.js";
 import { approve } from "../src/mandate.js";
 import { parseIntent } from "../src/plan.js";
 import { renderReceipt, toPublic } from "../src/receipt.js";
@@ -271,5 +271,46 @@ describe("funding from the owner's Altana wallet", () => {
     await runJob("abcd1234", rails, opts);
     await runJob("abcd1234", rails, opts);
     expect(pulls).toBe(1);
+  });
+});
+
+describe("cancelling a plan", () => {
+  it("cancels a draft so it can never be approved", async () => {
+    const j = job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }]);
+    expect(cancelLines(j, NOW)).toBe(1);
+    expect(j.lines[0]?.status).toBe("cancelled");
+    expect(() => approve(j, { approvedBy: "owner", ttlMinutes: 30, now: NOW })).toThrow(/cancelled/);
+  });
+
+  it("stops the payouts that have not started, and lets the one on chain finish", async () => {
+    approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }, { who: BOB, usdt: 1_000_000n, out: 1_500_000_000n }]));
+    const { rails, calls } = fakeRails({
+      // The owner presses cancel while the first payment is being sent.
+      async sendTransfer() { requestCancel("abcd1234"); calls.transfers++; return `0x${"b".repeat(63)}1`; },
+    });
+    const done = await runJob("abcd1234", rails, opts);
+    expect(done.lines.map((l) => l.status)).toEqual(["paid", "cancelled"]);
+    expect(done.cancelledAt).toBeDefined();
+    expect(calls).toEqual({ swaps: 1, transfers: 1 });
+  });
+
+  it("honours a cancel that arrives while quoting, before any swap is sent", async () => {
+    approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }]));
+    const { rails, calls } = fakeRails({
+      async quote(req) { requestCancel("abcd1234"); return { status: "quoted", quote: quoteFor(1_000_000n, req.buyAmount ?? 0n) }; },
+    });
+    const done = await runJob("abcd1234", rails, opts);
+    expect(done.lines[0]?.status).toBe("cancelled");
+    expect(done.mandate?.spentUsdt).toBe(0n);
+    expect(calls.swaps).toBe(0);
+  });
+
+  it("does nothing when a cancelled plan is run again", async () => {
+    const j = approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }]));
+    cancelLines(j, NOW);
+    saveJob(j);
+    const { rails, calls } = fakeRails();
+    await runJob("abcd1234", rails, opts);
+    expect(calls).toEqual({ swaps: 0, transfers: 0 });
   });
 });

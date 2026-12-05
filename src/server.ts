@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { createPublicClient, erc20Abi, formatUnits, http, parseUnits } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { celo } from "viem/chains";
-import { runJob } from "./agent.js";
+import { cancelLines, requestCancel, runJob } from "./agent.js";
 import { allowance } from "./altana.js";
 import {
   assertionOptions,
@@ -116,6 +116,7 @@ function view(full: Job, publicView = false) {
     id: job.id,
     text: job.text,
     createdAt: job.createdAt,
+    cancelledAt: job.cancelledAt,
     estimatedTotal: usdt(estimatedTotal(job)),
     defaultCap: usdt(defaultCap(job)),
     running: active.has(job.id),
@@ -283,6 +284,24 @@ async function checkFunding(job: Job, cap: string) {
   }
 }
 
+const GUEST_MAX_LINES = 10;
+const guestHits = new Map<string, number[]>();
+let guestGlobal: number[] = [];
+function guestAllowed(ip: string): boolean {
+  const now = Date.now();
+  guestGlobal = guestGlobal.filter((t) => now - t < 60 * 60_000);
+  const mine = (guestHits.get(ip) ?? []).filter((t) => now - t < 10 * 60_000);
+  if (mine.length >= 8 || guestGlobal.length >= 120) return false;
+  mine.push(now);
+  guestGlobal.push(now);
+  guestHits.set(ip, mine);
+  if (guestHits.size > 5_000) guestHits.clear();
+  return true;
+}
+// Behind Caddy the caller is the first X-Forwarded-For entry.
+const clientIp = (req: IncomingMessage) =>
+  String(req.headers["x-forwarded-for"] ?? "").split(",")[0]!.trim() || req.socket.remoteAddress || "unknown";
+
 function signIn(res: ServerResponse, status: number, body: unknown) {
   return send(res, status, body, "application/json", { "Set-Cookie": sessionCookie(newSession()) });
 }
@@ -361,6 +380,29 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return send(res, 200, { job: view(job, true) });
   }
 
+  // Guest mode: anyone may price a plan to see how the agent works. Nothing
+  // is saved, contacts stay private, and only the owner can approve. Rate
+  // limited per address and overall, since each line asks Textile for a price.
+  if (post && path === "/api/guest/plan") {
+    if (!guestAllowed(clientIp(req))) throw new HttpError(429, "Too many guest plans for now. Try again in a few minutes.");
+    const body = await readBody(req);
+    const unread: string[] = [];
+    let text = typeof body.text === "string" ? body.text : "";
+    if (typeof body.csv === "string") {
+      const r = csvToText(body.csv);
+      unread.push(...r.errors);
+      text = r.text;
+    }
+    if (!text.trim()) throw new HttpError(400, unread.join(" ") || "Say who to pay");
+    if (text.length > 2_000) throw new HttpError(400, "Guest plans are limited to a few lines");
+    const { lines, errors } = parseIntent(text, []);
+    unread.push(...errors);
+    if (lines.length === 0) throw new HttpError(422, unread.join(" ") || "No payouts found");
+    if (lines.length > GUEST_MAX_LINES) throw new HttpError(400, `Guest plans are limited to ${GUEST_MAX_LINES} payouts`);
+    const job = await buildJob(text, lines, pub);
+    return send(res, 200, { job: { ...view(job), guest: true }, unread });
+  }
+
   // Passkey sign in.
   if (get && path === "/api/auth/state") return send(res, 200, { passkeys: passkeyCount() > 0, signedIn: signedIn(req) });
   if (post && path === "/api/auth/login/options") return send(res, 200, await assertionOptions("login"));
@@ -436,7 +478,9 @@ async function route(req: IncomingMessage, res: ServerResponse) {
         const paid = live.filter((l) => l.status === "paid").length;
         const state = active.has(j.id)
           ? "running"
-          : !j.mandate
+          : j.cancelledAt && !paid
+            ? "cancelled"
+            : !j.mandate
             ? "draft"
             : paid && paid === live.length
               ? "paid"
@@ -459,7 +503,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     });
   }
 
-  const m = path.match(/^\/api\/jobs\/([a-f0-9]{8})(?:\/(approve)(?:\/(options))?)?$/);
+  const m = path.match(/^\/api\/jobs\/([a-f0-9]{8})(?:\/(approve|cancel)(?:\/(options))?)?$/);
   if (!m) return send(res, 404, { error: "Not found" });
   const id = m[1]!;
 
@@ -467,7 +511,22 @@ async function route(req: IncomingMessage, res: ServerResponse) {
 
   // Approving asks for the passkey again. The challenge carries this job,
   // cap and expiry, so the signature covers exactly this decision.
-  if (post && m[2] && m[3]) {
+  // Cancel: a draft is closed for good; a run stops every payout nothing has
+  // been sent for, while one already on chain finishes.
+  if (post && m[2] === "cancel" && !m[3]) {
+    const job = loadJob(id);
+    if (active.has(id)) {
+      requestCancel(id);
+      feeds.get(id)?.push({ t: new Date().toISOString(), msg: "cancel requested by the owner" });
+      return send(res, 202, { job: view(job) });
+    }
+    if (!job.lines.some((l) => l.status === "planned" || l.status === "failed")) throw new HttpError(409, "Nothing left to cancel");
+    cancelLines(job);
+    saveJob(job);
+    return send(res, 200, { job: view(job) });
+  }
+
+  if (post && m[2] === "approve" && m[3]) {
     const job = loadJob(id);
     if (job.mandate) throw new HttpError(409, "Already approved");
     const ctx = { jobId: id, ...parseApproval(job, await readBody(req)) };
@@ -476,7 +535,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return send(res, 200, { passkey: true, options: await assertionOptions("approve", ctx) });
   }
 
-  if (post && m[2]) {
+  if (post && m[2] === "approve") {
     const body = await readBody(req);
     const job = loadJob(id);
     let approval: { cap: string; ttlMinutes: number };
@@ -515,4 +574,8 @@ createServer((req, res) => {
     if (status === 500) console.error(e);
     send(res, status, { error: status === 500 ? "Something went wrong, check the server log" : e.message });
   });
-}).listen(PORT, HOST, () => console.log(`payout agent on ${origin()} (listening ${HOST}:${PORT}), agent ${agentAddress}`));
+}).listen(PORT, HOST, () => {
+  // Warm the Self registry cache so the first page load shows the badge.
+  selfInfo().catch(() => {});
+  console.log(`payout agent on ${origin()} (listening ${HOST}:${PORT}), agent ${agentAddress}`);
+});

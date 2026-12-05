@@ -244,6 +244,15 @@
   .b-paid { background: var(--green-soft); color: var(--green); }
   .b-bad { background: var(--red-soft); color: var(--red); }
   .b-warn { background: var(--gold-soft); color: var(--gold); }
+  .b-off { background: var(--header); color: var(--muted); }
+  .btn.ghost.danger:hover { border-color: var(--red); color: var(--red); }
+  .gate .or { display: flex; align-items: center; gap: 10px; margin: 18px 0 12px; font-size: 12px; color: var(--faint); }
+  .gate .or::before, .gate .or::after { content: ""; flex: 1; height: 0.5px; background: var(--line); }
+  .guest-note { display: grid; gap: 10px; font-size: 13px; color: var(--ink-2); }
+  .guest-note b { font-family: var(--display); font-size: 15px; color: var(--ink); }
+  /* Guest mode: price real payouts, but no contacts, history or approval. */
+  .guest .contacts, .guest #recentCard, .guest .steps { display: none !important; }
+  .guest .compose-grid { grid-template-columns: minmax(0, 1fr); }
   @keyframes pulse { 50% { opacity: 0.25; } }
 
   .summary { position: sticky; top: 92px; }
@@ -404,6 +413,7 @@
       <span class="pill hide-sm"><span class="dot"></span>Celo mainnet</span>
       <span class="pill hide-sm">Textile FX</span>
       <a class="pill hidden" id="ownerLink" href="/"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Owner sign in</a>
+      <span class="pill hidden" id="guestPill">Guest preview<button id="guestExit" title="Exit guest mode" aria-label="Exit guest mode"><svg class="i" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg></button></span>
       <span class="pill hidden" id="signedIn"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Owner<button id="signOut" title="Sign out" aria-label="Sign out"><svg class="i" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg></button></span>
     </div>
   </header>
@@ -423,6 +433,9 @@
       <button class="link hidden" id="showLogin" type="button">I already have a passkey</button>
     </form>
     <div id="gateErr"></div>
+    <div class="or">or</div>
+    <button class="btn ghost lg" id="guestBtn" type="button"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg><span>Try it as a guest</span></button>
+    <div class="note" style="margin-top:8px">Price real payouts with live rates. Nothing is saved and nothing is paid.</div>
     <div class="perks"><span><svg class="i" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>No password</span><span><svg class="i" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>No wallet to install</span><span><svg class="i" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>Phishing resistant</span></div>
   </section>
 
@@ -527,8 +540,17 @@
             </div>
           </div>
           <button class="btn lg" id="approveBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg><span>Approve and pay</span></button>
+          <button class="btn ghost danger" id="discardBtn" type="button">Discard this plan</button>
           <div class="guard"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg><span>Nothing leaves the wallet until you approve with your passkey. The agent can only pay these recipients, in these amounts, under the cap, before expiry.<span class="hidden" id="guardAltana"></span></span></div>
           <div id="planErr"></div>
+        </div>
+        <div class="sum-b hidden" id="guestBox">
+          <div class="guest-note"><b>Guest preview</b><span>These are live prices from Textile FX for exactly these amounts. Only the owner can approve and pay, with their passkey. Nothing was saved.</span></div>
+          <button class="btn ghost" id="guestSignIn" type="button">Owner sign in</button>
+        </div>
+        <div class="sum-b hidden" id="cancelledBox">
+          <div class="guest-note"><b>Plan cancelled</b><span id="cancelledText">Nothing was sent for the cancelled payouts.</span></div>
+          <button class="btn ghost" id="newPlan2" type="button">Start a new payout</button>
         </div>
         <div class="sum-b mandate hidden" id="mandateBox">
           <div class="mandate-h"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg>Mandate approved</div>
@@ -538,6 +560,7 @@
             <div><dt>Expires</dt><dd id="mExp"></dd></div>
             <div><dt>Plan hash</dt><dd class="mono" id="mHash"></dd></div>
           </dl>
+          <button class="btn ghost danger hidden" id="cancelRunBtn" type="button">Cancel remaining payouts</button>
           <button class="btn ghost" id="newPlan" type="button">Start a new payout</button>
         </div>
       </aside>
@@ -746,6 +769,7 @@
     submitting_transfer: ["Paying", "b-work"],
     paid: ["Paid", "b-paid"],
     needs_review: ["Needs review", "b-warn"],
+    cancelled: ["Cancelled", "b-off"],
   };
   // Turns the agent's reason codes into sentences.
   function human(reason) {
@@ -850,7 +874,7 @@
     row("Gas", "paid in CELO");
     if (m && paid.length) row("Paid", `${paid.length} of ${job.lines.length}`);
     // Where the money comes from, and whether it can cover this plan.
-    const alt = info && info.altana && !publicId ? info.altana : null;
+    const alt = info && info.altana && !publicId && !job.guest ? info.altana : null;
     if (alt && !m) {
       row("Funded from", `Altana wallet · ${fmt(alt.usdt, 2)} USD₮`);
       if (alt.leftToday !== null) row("Today's limit left", `${fmt(alt.leftToday, 2)} of ${fmt(alt.limit, 2)} USD₮`);
@@ -858,9 +882,18 @@
     show("guardAltana", !!alt);
     if (alt) $("guardAltana").textContent = ` Funds come from your Altana wallet, at most ${fmt(alt.limit, 2)} USD₮ a day, enforced on chain.`;
 
-    show("approveBox", !m);
+    const cancelledDraft = !m && !!job.cancelledAt;
+    show("guestBox", !!job.guest);
+    show("cancelledBox", cancelledDraft);
+    show("approveBox", !m && !job.guest && !cancelledDraft);
     show("mandateBox", !!m);
-    if (!m) {
+    // A run can be cancelled while payouts remain that nothing was sent for.
+    show("cancelRunBtn", !!m && !job.cancelledAt && job.lines.some((l) => ["planned", "failed"].includes(l.status)));
+    if (job.guest) {
+      // Guests see the price, not the treasury checks.
+    } else if (cancelledDraft) {
+      $("cancelledText").textContent = `Cancelled ${new Date(job.cancelledAt).toLocaleString()}. Nothing was approved or sent.`;
+    } else if (!m) {
       const any = job.lines.some((l) => l.status === "planned");
       $("approveBtn").disabled = !any;
       if (!$("cap").value) $("cap").value = job.defaultCap;
@@ -891,6 +924,7 @@
     for (const l of job.lines) {
       const n = `Payout ${l.index + 1}:`;
       if (l.status === "refused") { out.push({ msg: `${n} refused before pricing` }); continue; }
+      if (l.status === "cancelled") { out.push({ msg: `${n} cancelled by the owner, nothing sent` }); continue; }
       if (l.rate) out.push({ msg: `${n} converted at ${fmt(l.rate, 4)} ${l.symbol} per USD₮` });
       if (l.status === "paid") out.push({ t: l.paidAt, msg: `${n} paid ${fmt(l.amount, 6)} ${l.symbol} to ${short(l.recipient)}` });
       else out.push({ msg: `${n} ${(STATUS[l.status] || [l.status])[0].toLowerCase()}` });
@@ -937,8 +971,8 @@
       const [name, cls] = STATUS[l.status] || [l.status, "b-ready"];
       top.append(w, el("span", name, `badge ${cls}`));
       card.append(top);
-      if (l.status === "refused") {
-        card.append(el("div", `Not sent. ${human(l.refusal)}`, "why bad"));
+      if (l.status === "refused" || l.status === "cancelled") {
+        card.append(el("div", l.status === "cancelled" ? "Not sent. Cancelled by the owner." : `Not sent. ${human(l.refusal)}`, "why bad"));
         box.append(card);
         continue;
       }
@@ -983,7 +1017,7 @@
     $("prompt").disabled = started;
     $("planBtn").disabled = started;
     if (started) { renderFeed(); renderReceipt(); }
-    const done = started && !job.running && job.lines.every((l) => ["paid", "refused"].includes(l.status));
+    const done = started && !job.running && job.lines.every((l) => ["paid", "refused", "cancelled"].includes(l.status));
     setStep(started ? (done ? 4 : 3) : 2);
   }
 
@@ -1119,11 +1153,12 @@
     $("prompt").value = `Ada ${a} 1,500 NGN\nBruno ${a} 6 BRL\nCarla ${a} 100 COP`;
     $("prompt").focus();
   };
+  $("newPlan2").onclick = () => $("newPlan").onclick();
 
   // Recent payouts: reopen any run from the main screen.
   const RP = {
     draft: ["Not approved", "b-ready"], running: ["Running", "b-work"], paid: ["Paid", "b-paid"],
-    partly_paid: ["Partly paid", "b-warn"], needs_review: ["Needs review", "b-warn"], not_paid: ["Not paid", "b-bad"],
+    partly_paid: ["Partly paid", "b-warn"], needs_review: ["Needs review", "b-warn"], not_paid: ["Not paid", "b-bad"], cancelled: ["Cancelled", "b-off"],
   };
   async function loadRecent() {
     let list = [];
@@ -1141,8 +1176,9 @@
       const sy = el("div", null, "syms");
       for (const x of r.symbols) sy.append(el("span", x, "chip"));
       row.append(sy);
-      const u = el("div", `${fmt(r.usdt, 2)} USD₮`, "usd");
-      u.append(el("small", r.state === "draft" ? "estimated" : "spent"));
+      const nothing = r.state === "cancelled" && Number(r.usdt) === 0;
+      const u = el("div", nothing ? "–" : `${fmt(r.usdt, 2)} USD₮`, "usd");
+      u.append(el("small", nothing ? "nothing spent" : r.state === "draft" ? "estimated" : "spent"));
       row.append(u);
       const [name, cls] = RP[r.state] || [r.state, "b-ready"];
       row.append(el("span", name, `badge ${cls}`));
@@ -1232,14 +1268,14 @@
     alertBox("askErr"); alertBox("planErr");
     busy($("planBtn"), true, "Checking depth and prices");
     try {
-      const r = await post("/api/plan", body);
+      const r = await post(guest ? "/api/guest/plan" : "/api/plan", body);
       job = r.job;
       $("prompt").value = job.text;
-      history.replaceState(null, "", `#job=${job.id}`);
+      if (!guest) history.replaceState(null, "", `#job=${job.id}`);
       $("cap").value = "";
       if (r.unread.length) alertBox("askErr", `Skipped: ${r.unread.join(" ")}`, true);
       render();
-      loadRecent();
+      if (!guest) loadRecent();
       $("reviewRow").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (e) { alertBox("askErr", e.message); }
     finally { busy($("planBtn"), false); }
@@ -1293,6 +1329,50 @@
     } catch (e) { alertBox("planErr", e && e.name ? passkeyError(e) : e.message); }
     finally { busy($("approveBtn"), false); }
   };
+
+  // Guest mode: the real pricing path without an owner session.
+  let guest = false;
+  function enterGuest() {
+    guest = true;
+    document.body.classList.add("guest");
+    show("gate", false); show("app"); show("signedIn", false); show("guestPill");
+    $("introT").textContent = "Try the payout agent";
+    $("introP").textContent = "Write payouts and see live prices, depth checks and refusals exactly as the agent sees them. Only the owner can approve and pay. Nothing you type is saved.";
+    $("prompt").placeholder = "Ada 0x... 1,500 NGN\nBruno 0x... 50 ARS";
+    loadInfo(); loadCorridors();
+    clearInterval(enterApp.c);
+    enterApp.c = setInterval(loadCorridors, 60_000);
+  }
+  function exitGuest() {
+    guest = false;
+    document.body.classList.remove("guest");
+    show("guestPill", false);
+    $("introT").textContent = "Pay anyone in their own currency";
+    $("introP").textContent = "Describe the payouts. The agent prices each one live on Textile FX, waits for your approval inside a capped mandate, converts USD₮ and pays each wallet with a receipt.";
+    $("prompt").placeholder = "Ada 1,500 NGN\nBruno 0x... 6 BRL";
+    $("newPlan").onclick();
+    showGate();
+  }
+  $("guestBtn").onclick = enterGuest;
+  $("guestExit").onclick = exitGuest;
+  $("guestSignIn").onclick = exitGuest;
+
+  // Cancelling. A draft closes for good; a running plan stops every payout
+  // nothing has been sent for, and one already on chain finishes.
+  async function cancelPlan(draft) {
+    const msg = draft ? "Discard this plan? It can never be approved." : "Cancel every payout that has not started? A payout already on chain will finish.";
+    if (!job || !confirm(msg)) return;
+    try {
+      const r = await post(`/api/jobs/${job.id}/cancel`);
+      job = r.job;
+      render();
+      loadRecent();
+      toast(draft ? "Plan discarded" : "Cancel requested");
+      if (job.running && !timer) timer = setInterval(() => refresh().catch((e) => alertBox("planErr", e.message)), 2000);
+    } catch (e) { alertBox("planErr", e.message); }
+  }
+  $("discardBtn").onclick = () => cancelPlan(true);
+  $("cancelRunBtn").onclick = () => cancelPlan(false);
 
   $("newPlan").onclick = () => {
     if (timer) { clearInterval(timer); timer = null; }

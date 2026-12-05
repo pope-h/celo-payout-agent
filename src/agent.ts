@@ -11,6 +11,30 @@ export interface RunOptions {
 }
 
 const running = new Set<string>();
+// Cancel requests for runs in progress. The run owns the job record while it
+// is running, so it applies the cancel itself rather than racing a writer.
+const cancelRequests = new Set<string>();
+
+// Stops every line nothing has been sent for. A line already on chain
+// (converting or paying) finishes, because stopping it halfway would leave
+// USDT converted and nobody paid.
+export function cancelLines(job: Job, now = Date.now()): number {
+  let n = 0;
+  for (const l of job.lines) {
+    if (l.status === "planned" || l.status === "failed") {
+      l.status = "cancelled";
+      l.error = undefined;
+      n++;
+    }
+  }
+  job.cancelledAt ??= new Date(now).toISOString();
+  return n;
+}
+
+export const isRunning = (id: string) => running.has(id);
+export function requestCancel(id: string): void {
+  cancelRequests.add(id);
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Pays every approved line. Safe to call again after a crash or a replay:
@@ -19,13 +43,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function runJob(id: string, rails: Rails, opts: RunOptions = {}): Promise<Job> {
   if (running.has(id)) throw new Error("Job is already running");
   running.add(id);
+  cancelRequests.delete(id);
   const log = opts.log ?? (() => {});
   try {
     const job = loadJob(id);
     if (!job.mandate) throw new MandateError("no approved mandate");
+    if (job.cancelledAt) return job;
     if (!(await fund(job, rails, log))) return job;
     for (const line of job.lines) {
-      if (line.status === "paid" || line.status === "refused" || line.status === "needs_review") continue;
+      if (cancelRequests.has(id) && !job.cancelledAt) {
+        log(`cancelled by the owner: ${cancelLines(job, rails.now())} payout(s) stopped before anything was sent`);
+        saveJob(job);
+      }
+      if (["paid", "refused", "needs_review", "cancelled"].includes(line.status)) continue;
       try {
         await processLine(job, line, rails, opts.retryDelayMs ?? 1500, log);
       } catch (e) {
@@ -40,6 +70,7 @@ export async function runJob(id: string, rails: Rails, opts: RunOptions = {}): P
     return job;
   } finally {
     running.delete(id);
+    cancelRequests.delete(id);
   }
 }
 
@@ -128,6 +159,12 @@ async function swap(job: Job, line: Line, rails: Rails, retryDelayMs: number, lo
   }
   // A slow approval can eat the quote window. Never send on a lapsed quote.
   if (!isFresh(quote, 2_000, rails.now())) return fail(line, "quote expired during approval");
+
+  // Last point before money moves: honour a cancel that arrived while quoting.
+  if (cancelRequests.has(job.id)) {
+    log(`cancelled by the owner: ${cancelLines(job, rails.now())} payout(s) stopped before anything was sent`);
+    return false;
+  }
 
   // Capture the rate, reserve the spend and record intent before broadcasting.
   line.quoteId = quote.rfqId;
