@@ -38,6 +38,21 @@ if (privateKeyToAccount(adminKey).address === agent) {
 }
 
 const pub = createPublicClient({ chain: celo, transport: http(celoRpcUrl()) });
+
+// Altana upgrades the admin account in place with one authorization signed
+// for every chain at nonce 0, so a key that has ever sent a transaction is
+// refused by the relay. Catch that here with a clear message. Once upgraded
+// the account has code, and its later nonces are Altana's own.
+{
+  const addr = privateKeyToAccount(adminKey).address;
+  const [nonce, code] = await Promise.all([pub.getTransactionCount({ address: addr }), pub.getCode({ address: addr })]);
+  if (nonce > 0 && (!code || code === "0x")) {
+    console.log(`ALTANA_ADMIN_KEY's account ${addr} has already sent ${nonce} transaction(s) on Celo.`);
+    console.log("Altana needs a fresh account as the admin: create a new one, fund it, and put its key in .env.");
+    process.exit(1);
+  }
+}
+
 const client = await altanaClient();
 const admin = signerFromPrivateKey(adminKey);
 // Counterfactual: registers the address with the relay, no transaction.
