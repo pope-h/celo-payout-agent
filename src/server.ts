@@ -28,7 +28,7 @@ import { registrationFile } from "./erc8004.js";
 import { liveRails } from "./execute.js";
 import { approve } from "./mandate.js";
 import { buildJob, defaultCap, estimatedTotal, parseIntent } from "./plan.js";
-import { renderReceipt, toPublic } from "./receipt.js";
+import { onChain, renderReceipt, toPublic } from "./receipt.js";
 import { selfStatus, type SelfStatus } from "./self.js";
 import { listJobs, loadJob, saveJob } from "./store.js";
 import { findPair, getLevels, preview, ratePerUnit } from "./textile.js";
@@ -284,6 +284,44 @@ async function checkFunding(job: Job, cap: string) {
   }
 }
 
+let publicCache: { at: number; body: unknown } | undefined;
+function publicPayouts() {
+  if (publicCache && Date.now() - publicCache.at < 15_000) return publicCache.body;
+  const rows = [];
+  for (const id of listJobs()) {
+    let j: Job;
+    try {
+      j = loadJob(id);
+    } catch {
+      continue;
+    }
+    const sent = j.lines.filter(onChain);
+    if (!j.mandate || sent.length === 0) continue;
+    const paid = sent.filter((l) => l.status === "paid");
+    rows.push({
+      id: j.id,
+      at: j.mandate.approvedAt,
+      count: sent.length,
+      paid: paid.length,
+      symbols: [...new Set(sent.map((l) => l.symbol))],
+      usdt: formatUnits(paid.reduce((a, l) => a + (l.takerPays ?? 0n), 0n), j.usdtDecimals),
+      state: active.has(j.id)
+        ? "running"
+        : paid.length === sent.length
+          ? "paid"
+          : sent.some((l) => l.status === "needs_review")
+            ? "needs_review"
+            : paid.length
+              ? "partly_paid"
+              : "not_paid",
+    });
+  }
+  rows.sort((x, y) => y.at.localeCompare(x.at));
+  const body = { payouts: rows.slice(0, 8) };
+  publicCache = { at: Date.now(), body };
+  return body;
+}
+
 const GUEST_MAX_LINES = 10;
 const guestHits = new Map<string, number[]>();
 let guestGlobal: number[] = [];
@@ -402,6 +440,11 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const job = await buildJob(text, lines, pub);
     return send(res, 200, { job: { ...view(job), guest: true }, unread });
   }
+
+  // Public activity for guests and judges: approved runs that reached the
+  // chain, newest first. No names, no drafts, no cancelled or refused lines,
+  // only what anyone can already read on Celoscan. Each links to its receipt.
+  if (get && path === "/api/public/payouts") return send(res, 200, publicPayouts());
 
   // Passkey sign in.
   if (get && path === "/api/auth/state") return send(res, 200, { passkeys: passkeyCount() > 0, signedIn: signedIn(req) });

@@ -251,7 +251,7 @@
   .guest-note { display: grid; gap: 10px; font-size: 13px; color: var(--ink-2); }
   .guest-note b { font-family: var(--display); font-size: 15px; color: var(--ink); }
   /* Guest mode: price real payouts, but no contacts, history or approval. */
-  .guest .contacts, .guest #recentCard, .guest .steps { display: none !important; }
+  .guest .contacts, .guest .steps { display: none !important; }
   .guest .compose-grid { grid-template-columns: minmax(0, 1fr); }
   @keyframes pulse { 50% { opacity: 0.25; } }
 
@@ -1160,7 +1160,36 @@
     draft: ["Not approved", "b-ready"], running: ["Running", "b-work"], paid: ["Paid", "b-paid"],
     partly_paid: ["Partly paid", "b-warn"], needs_review: ["Needs review", "b-warn"], not_paid: ["Not paid", "b-bad"], cancelled: ["Cancelled", "b-off"],
   };
+  // Guests see the public version: approved runs that reached the chain,
+  // without names, each opening its read-only receipt.
+  async function loadPublicRecent() {
+    let list = [];
+    try { list = (await (await fetch("/api/public/payouts")).json()).payouts; } catch { return; }
+    show("recentCard", list.length > 0);
+    $("recentCard").querySelector(".card-t").textContent = "Recent payouts on chain";
+    $("recentCount").textContent = list.length ? "Read-only receipts" : "";
+    $("recentList").replaceChildren(...list.map((r) => {
+      const row = el("a", null, "rp");
+      row.href = `/r/${r.id}`; row.target = "_blank"; row.rel = "noopener";
+      row.style.color = "inherit"; row.style.textDecoration = "none";
+      row.title = "Open the public receipt";
+      row.append(el("time", new Date(r.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })));
+      row.append(el("div", `${r.count} payout${r.count === 1 ? "" : "s"}`, "names"));
+      const sy = el("div", null, "syms");
+      for (const x of r.symbols) sy.append(el("span", x, "chip"));
+      row.append(sy);
+      const u = el("div", `${fmt(r.usdt, 2)} USD₮`, "usd");
+      u.append(el("small", "sent"));
+      row.append(u);
+      const [name, cls] = RP[r.state] || [r.state, "b-ready"];
+      row.append(el("span", name, `badge ${cls}`));
+      return row;
+    }));
+  }
+
   async function loadRecent() {
+    if (guest) return loadPublicRecent();
+    $("recentCard").querySelector(".card-t").textContent = "Recent payouts";
     let list = [];
     try { list = (await api("/api/jobs")).jobs; } catch { return; }
     show("recentCard", list.length > 0);
@@ -1339,7 +1368,7 @@
     $("introT").textContent = "Try the payout agent";
     $("introP").textContent = "Write payouts and see live prices, depth checks and refusals exactly as the agent sees them. Only the owner can approve and pay. Nothing you type is saved.";
     $("prompt").placeholder = "Ada 0x... 1,500 NGN\nBruno 0x... 50 ARS";
-    loadInfo(); loadCorridors();
+    loadInfo(); loadCorridors(); loadPublicRecent();
     clearInterval(enterApp.c);
     enterApp.c = setInterval(loadCorridors, 60_000);
   }
@@ -1351,6 +1380,7 @@
     $("introP").textContent = "Describe the payouts. The agent prices each one live on Textile FX, waits for your approval inside a capped mandate, converts USD₮ and pays each wallet with a receipt.";
     $("prompt").placeholder = "Ada 1,500 NGN\nBruno 0x... 6 BRL";
     $("newPlan").onclick();
+    show("recentCard", false);
     showGate();
   }
   $("guestBtn").onclick = enterGuest;
