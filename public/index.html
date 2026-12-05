@@ -345,6 +345,20 @@
   .t-badge.ok { background: rgba(123, 214, 90, 0.14); border-color: rgba(123, 214, 90, 0.45); color: #B6F09B; }
   a.t-badge:hover { text-decoration: none; border-color: rgba(238, 240, 252, 0.6); color: #fff; }
 
+  /* Recent payouts */
+  .recent-list { display: grid; gap: 2px; }
+  .rp { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto 108px 112px; gap: 14px; align-items: center; padding: 10px 8px; border-radius: 9px; cursor: pointer; }
+  .rp:hover, .rp:focus-visible { background: var(--sunken); outline: none; }
+  .rp.on { background: var(--indigo-soft); }
+  .rp time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rp .names { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rp .names small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .rp .syms { display: flex; gap: 4px; }
+  .rp .usd { text-align: right; font-size: 13px; }
+  .rp .usd small { display: block; font-size: 11px; color: var(--muted); }
+  .rp .badge { justify-self: end; }
+  .public #recentCard { display: none !important; }
+
   footer { margin-top: 40px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--faint); }
 
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); opacity: 0; background: var(--navy); color: #fff; padding: 10px 14px; border-radius: 9px; font-size: 13px; box-shadow: var(--shadow-lg); transition: all .2s; pointer-events: none; z-index: 50; }
@@ -353,6 +367,11 @@
   @media (max-width: 960px) {
     .hero, .review, .settle, .compose-grid { grid-template-columns: minmax(0, 1fr); }
     .contacts { max-height: 280px; }
+    .rp { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+    .rp time { grid-column: 1; grid-row: 2; }
+    .rp .syms { display: none; }
+    .rp .usd { grid-column: 2; grid-row: 2; }
+    .rp .badge { grid-column: 2; grid-row: 1; }
     .summary { position: static; }
     .corridors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
@@ -508,7 +527,7 @@
             </div>
           </div>
           <button class="btn lg" id="approveBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg><span>Approve and pay</span></button>
-          <div class="guard"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg><span>Nothing leaves the wallet until you approve with your passkey. The agent can only pay these recipients, in these amounts, under the cap, before expiry.</span></div>
+          <div class="guard"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg><span>Nothing leaves the wallet until you approve with your passkey. The agent can only pay these recipients, in these amounts, under the cap, before expiry.<span class="hidden" id="guardAltana"></span></span></div>
           <div id="planErr"></div>
         </div>
         <div class="sum-b mandate hidden" id="mandateBox">
@@ -535,6 +554,11 @@
       </div>
     </section>
 
+    <section class="card hidden" id="recentCard" style="margin-top:16px">
+      <div class="card-h"><h2 class="card-t">Recent payouts</h2><span class="card-s" id="recentCount"></span></div>
+      <div class="card-b"><div class="recent-list" id="recentList"></div></div>
+    </section>
+
     <footer>
       <span>Rates from Textile FX RFQ. Every transaction carries an ERC-8021 attribution tag.</span>
       <span id="footAddr"></span>
@@ -548,6 +572,7 @@
   const $ = (id) => document.getElementById(id);
   const show = (id, on = true) => $(id).classList.toggle("hidden", !on);
   let job = null;
+  let info = null;
   let timer = null;
   let ttl = 15;
   let agentAddr = "";
@@ -677,7 +702,7 @@
 
   function enterApp() {
     show("gate", false); show("app"); show("signedIn");
-    loadInfo(); loadCorridors(); loadContacts();
+    loadInfo(); loadCorridors(); loadContacts(); loadRecent();
     clearInterval(enterApp.c);
     enterApp.c = setInterval(loadCorridors, 60_000);
     // #job=<id> reopens an earlier run.
@@ -824,6 +849,14 @@
     row("Textile fee", "about 0.02%");
     row("Gas", "paid in CELO");
     if (m && paid.length) row("Paid", `${paid.length} of ${job.lines.length}`);
+    // Where the money comes from, and whether it can cover this plan.
+    const alt = info && info.altana && !publicId ? info.altana : null;
+    if (alt && !m) {
+      row("Funded from", `Altana wallet · ${fmt(alt.usdt, 2)} USD₮`);
+      if (alt.leftToday !== null) row("Today's limit left", `${fmt(alt.leftToday, 2)} of ${fmt(alt.limit, 2)} USD₮`);
+    }
+    show("guardAltana", !!alt);
+    if (alt) $("guardAltana").textContent = ` Funds come from your Altana wallet, at most ${fmt(alt.limit, 2)} USD₮ a day, enforced on chain.`;
 
     show("approveBox", !m);
     show("mandateBox", !!m);
@@ -832,6 +865,12 @@
       $("approveBtn").disabled = !any;
       if (!$("cap").value) $("cap").value = job.defaultCap;
       if (!any) alertBox("planErr", "Every line was refused, so there is nothing to approve. Adjust the request and price it again.", true);
+      else if (alt) {
+        const need = Number(job.defaultCap) - Number(info.usdt || 0);
+        if (alt.expired) alertBox("planErr", "Your Altana allowance has expired. Grant a new one before approving.", true);
+        else if (need > Number(alt.usdt)) alertBox("planErr", `Your Altana wallet holds ${fmt(alt.usdt, 2)} USD₮, which may not cover this plan (up to ${fmt(need, 2)}). Add USD₮ or make the plan smaller.`, true);
+        else if (alt.leftToday !== null && need > Number(alt.leftToday)) alertBox("planErr", `Today's Altana limit has about ${fmt(alt.leftToday, 2)} USD₮ left, and this plan may need up to ${fmt(need, 2)}.`, true);
+      }
     } else {
       const pct = Math.min(100, (Number(m.spent) / Number(m.cap)) * 100 || 0);
       $("mSpent").textContent = `${fmt(m.spent, 4)} / ${fmt(m.cap, 4)} USD₮`;
@@ -952,12 +991,13 @@
     if (!job) return;
     job = (await api(jobPath(job.id))).job;
     render();
-    if (!job.running && timer) { clearInterval(timer); timer = null; loadInfo(); }
+    if (!job.running && timer) { clearInterval(timer); timer = null; loadInfo(); loadRecent(); }
   }
 
   async function loadInfo() {
     try {
       const i = await (await fetch("/api/info")).json();
+      info = i;
       // With an Altana allowance the treasury is the owner's Altana wallet,
       // and the agent only holds a float for the plan in progress.
       const alt = i.altana && i.altana.usdt !== null ? i.altana : null;
@@ -973,6 +1013,7 @@
       $("addrLink").href = `https://celoscan.io/address/${i.agent}`;
       $("footAddr").textContent = `Agent ${i.agent}`;
       renderBadges(i);
+      if (job && !job.mandate) renderSummary();
     } catch {
       $("tAddr").textContent = "Wallet unavailable";
     }
@@ -1079,6 +1120,45 @@
     $("prompt").focus();
   };
 
+  // Recent payouts: reopen any run from the main screen.
+  const RP = {
+    draft: ["Not approved", "b-ready"], running: ["Running", "b-work"], paid: ["Paid", "b-paid"],
+    partly_paid: ["Partly paid", "b-warn"], needs_review: ["Needs review", "b-warn"], not_paid: ["Not paid", "b-bad"],
+  };
+  async function loadRecent() {
+    let list = [];
+    try { list = (await api("/api/jobs")).jobs; } catch { return; }
+    show("recentCard", list.length > 0);
+    $("recentCount").textContent = list.length ? `Last ${list.length}` : "";
+    $("recentList").replaceChildren(...list.map((r) => {
+      const row = el("div", null, `rp${job && job.id === r.id ? " on" : ""}`);
+      row.tabIndex = 0;
+      row.title = `Open payout ${r.id}`;
+      row.append(el("time", new Date(r.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })));
+      const n = el("div", r.names.join(", ") || "No payable lines", "names");
+      if (r.count > r.names.length) n.append(el("small", `+${r.count - r.names.length} more`));
+      row.append(n);
+      const sy = el("div", null, "syms");
+      for (const x of r.symbols) sy.append(el("span", x, "chip"));
+      row.append(sy);
+      const u = el("div", `${fmt(r.usdt, 2)} USD₮`, "usd");
+      u.append(el("small", r.state === "draft" ? "estimated" : "spent"));
+      row.append(u);
+      const [name, cls] = RP[r.state] || [r.state, "b-ready"];
+      row.append(el("span", name, `badge ${cls}`));
+      const open = async () => {
+        if (timer) { clearInterval(timer); timer = null; }
+        history.replaceState(null, "", `#job=${r.id}`);
+        await openJob(r.id);
+        loadRecent();
+        $("reviewRow").scrollIntoView({ behavior: "smooth", block: "start" });
+      };
+      row.onclick = open;
+      row.onkeydown = (e) => { if (e.key === "Enter") open(); };
+      return row;
+    }));
+  }
+
   // Contacts: save a wallet once, then pay by name.
   let contacts = [];
   async function loadContacts() {
@@ -1159,6 +1239,7 @@
       $("cap").value = "";
       if (r.unread.length) alertBox("askErr", `Skipped: ${r.unread.join(" ")}`, true);
       render();
+      loadRecent();
       $("reviewRow").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (e) { alertBox("askErr", e.message); }
     finally { busy($("planBtn"), false); }

@@ -1,3 +1,4 @@
+import { formatUnits } from "viem";
 import { assertWithinMandate, MandateError } from "./mandate.js";
 import { saveJob, loadJob } from "./store.js";
 import { isFresh, ratePerUnit, type FirmQuote } from "./textile.js";
@@ -57,7 +58,7 @@ async function fund(job: Job, rails: Rails, log: (m: string) => void): Promise<b
     if (f) {
       job.funding = [...(job.funding ?? []), { ...f, at: new Date(rails.now()).toISOString() }];
       saveJob(job);
-      log(`pulled ${f.amount} USDT base units from the owner's Altana wallet ${f.hash}`);
+      log(`pulled ${formatUnits(f.amount, job.usdtDecimals)} USDT from the owner's Altana wallet ${f.hash}`);
     }
     return true;
   } catch (e) {

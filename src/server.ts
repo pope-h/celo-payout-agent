@@ -30,7 +30,7 @@ import { approve } from "./mandate.js";
 import { buildJob, defaultCap, estimatedTotal, parseIntent } from "./plan.js";
 import { renderReceipt, toPublic } from "./receipt.js";
 import { selfStatus, type SelfStatus } from "./self.js";
-import { loadJob, saveJob } from "./store.js";
+import { listJobs, loadJob, saveJob } from "./store.js";
 import { findPair, getLevels, preview, ratePerUnit } from "./textile.js";
 import { TOKENS, readDecimals } from "./tokens.js";
 import type { Job } from "./types.js";
@@ -210,6 +210,35 @@ async function selfInfo() {
   return selfCache.body;
 }
 
+// How much the owner's Altana wallet can still fund: what it holds, and
+// what is left of today's limit. Pulls are counted from our own job records
+// (UTC day, as the chain counts), with a margin for relay fees, which also
+// come out of the limit. The chain enforces the real limit either way.
+async function altanaHeadroom() {
+  const a = allowance();
+  if (!a) return undefined;
+  const dec = await readDecimals(pub, TOKENS.USDT);
+  const bal = (address: `0x${string}`) => pub.readContract({ address: TOKENS.USDT, abi: erc20Abi, functionName: "balanceOf", args: [address] });
+  const [held, float] = await Promise.all([bal(a.wallet), bal(agentAddress)]);
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+  let pulled = 0n;
+  let pulls = 0;
+  for (const id of listJobs()) {
+    try {
+      for (const f of loadJob(id).funding ?? []) {
+        if (Date.parse(f.at) >= dayStart.getTime()) {
+          pulled += f.amount;
+          pulls++;
+        }
+      }
+    } catch {}
+  }
+  const used = pulled + parseUnits("0.02", dec) * BigInt(pulls + 1);
+  const left = a.limit === undefined ? undefined : a.limit > used ? a.limit - used : 0n;
+  return { a, dec, held, float, left };
+}
+
 function startRun(id: string) {
   const feed = feeds.get(id) ?? [];
   feeds.set(id, feed);
@@ -234,6 +263,24 @@ function parseApproval(job: Job, body: any) {
     }
   }
   return { cap, ttlMinutes };
+}
+
+// Refuses, before the passkey prompt, a plan the owner's Altana wallet cannot
+// fund: better than an approval whose run then fails at the pull.
+async function checkFunding(job: Job, cap: string) {
+  const h = await altanaHeadroom();
+  if (!h) return;
+  const f = (v: bigint) => formatUnits(v, h.dec);
+  if (h.a.expired) throw new HttpError(409, "Your Altana allowance has expired. Grant a new one, then approve again.");
+  const most = cap ? parseUnits(cap, job.usdtDecimals) : defaultCap(job);
+  const need = most > h.float ? most - h.float : 0n;
+  if (need === 0n) return;
+  if (need > h.held) {
+    throw new HttpError(409, `Your Altana wallet holds ${f(h.held)} USD₮, but this plan may need up to ${f(need)}. Add USD₮ to it or lower the cap.`);
+  }
+  if (h.left !== undefined && need > h.left) {
+    throw new HttpError(409, `Today's Altana limit has about ${f(h.left)} USD₮ left, and this plan may need up to ${f(need)}. Make the plan smaller or wait until 00:00 UTC.`);
+  }
 }
 
 function signIn(res: ServerResponse, status: number, body: unknown) {
@@ -278,16 +325,16 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     ]);
     // The owner's Altana wallet holds the treasury when an allowance is set.
     let altana: unknown = null;
-    const a = allowance();
-    if (a) {
-      const held = await pub.readContract({ address: TOKENS.USDT, abi: erc20Abi, functionName: "balanceOf", args: [a.wallet] }).catch(() => undefined);
+    const h = await altanaHeadroom().catch(() => undefined);
+    if (h) {
       altana = {
-        wallet: a.wallet,
-        usdt: held === undefined ? null : formatUnits(held, dec),
-        limit: a.limit === undefined ? null : formatUnits(a.limit, dec),
-        period: a.period ?? null,
-        expiresAt: a.expiresAt,
-        expired: a.expired,
+        wallet: h.a.wallet,
+        usdt: formatUnits(h.held, dec),
+        limit: h.a.limit === undefined ? null : formatUnits(h.a.limit, dec),
+        leftToday: h.left === undefined ? null : formatUnits(h.left, dec),
+        period: h.a.period ?? null,
+        expiresAt: h.a.expiresAt,
+        expired: h.a.expired,
       };
     }
     return send(res, 200, {
@@ -374,6 +421,44 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return send(res, 200, { job: view(job), unread });
   }
 
+  // Recent payouts for the owner's page, newest first.
+  if (get && path === "/api/jobs") {
+    const jobs: Job[] = [];
+    for (const id of listJobs()) {
+      try {
+        jobs.push(loadJob(id));
+      } catch {}
+    }
+    jobs.sort((x, y) => y.createdAt.localeCompare(x.createdAt));
+    return send(res, 200, {
+      jobs: jobs.slice(0, 8).map((j) => {
+        const live = j.lines.filter((l) => l.status !== "refused");
+        const paid = live.filter((l) => l.status === "paid").length;
+        const state = active.has(j.id)
+          ? "running"
+          : !j.mandate
+            ? "draft"
+            : paid && paid === live.length
+              ? "paid"
+              : paid
+                ? "partly_paid"
+                : live.some((l) => l.status === "needs_review")
+                  ? "needs_review"
+                  : "not_paid";
+        return {
+          id: j.id,
+          createdAt: j.createdAt,
+          names: live.map((l) => l.label || `${l.recipient.slice(0, 6)}...${l.recipient.slice(-4)}`).slice(0, 3),
+          count: live.length,
+          paid,
+          symbols: [...new Set(live.map((l) => l.symbol))],
+          state,
+          usdt: formatUnits(j.mandate ? j.mandate.spentUsdt : estimatedTotal(j), j.usdtDecimals),
+        };
+      }),
+    });
+  }
+
   const m = path.match(/^\/api\/jobs\/([a-f0-9]{8})(?:\/(approve)(?:\/(options))?)?$/);
   if (!m) return send(res, 404, { error: "Not found" });
   const id = m[1]!;
@@ -386,6 +471,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const job = loadJob(id);
     if (job.mandate) throw new HttpError(409, "Already approved");
     const ctx = { jobId: id, ...parseApproval(job, await readBody(req)) };
+    await checkFunding(job, ctx.cap);
     if (passkeyCount() === 0) return send(res, 200, { passkey: false });
     return send(res, 200, { passkey: true, options: await assertionOptions("approve", ctx) });
   }
@@ -404,6 +490,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     } else {
       approval = parseApproval(job, body);
     }
+    await checkFunding(job, approval.cap);
     try {
       approve(job, {
         approvedBy,
