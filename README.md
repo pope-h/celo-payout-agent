@@ -2,7 +2,7 @@
 
 Pay people in their own currency on Celo. You say who to pay and how much in naira, reais, pesos or rupiah. The agent prices every payout live on Textile FX, refuses what the market cannot fill, waits for you to approve with a passkey, pulls only what that plan needs from your Altana smart agentic wallet, converts USD₮ and pays each wallet. Then it writes a receipt that shows the rate it actually got.
 
-**Live:** https://payout.zplague.xyz (click *Try it as a guest* to price real payouts without signing in) · **A real receipt:** https://payout.zplague.xyz/r/a5156c33
+**Live:** https://payout.zplague.xyz (click *Try it as a guest* to price real payouts without signing in) · **A real receipt:** https://payout.zplague.xyz/r/b89496e0
 
 Built for the Celo *Agents Open for Business* hackathon, entered in **Track 1: Stablecoin Corridors** (Textile FX) and **Track 4: Altana Smart Agentic Wallets**.
 
@@ -34,7 +34,7 @@ USD₮ to cNGN (Nigeria), wBRL (Brazil), wARS (Argentina) and IDRX (Indonesia) o
 | Requirement | Where |
 |---|---|
 | Celo mainnet, Textile FX conversion in a listed corridor | Proof swap [0xbd40e823…](https://celoscan.io/tx/0xbd40e823108fa8162d48c74e71f52c75a3d032a4785e10018341c295f532e192), plus the payout run below |
-| Local stablecoin paid to a named user outside the team | **Henry** received 10,000 cNGN, funded from Altana, see below |
+| Local stablecoin paid to a named user outside the team | **Henry** received 5,000 cNGN under our entry tag (and 10,000 earlier), funded from Altana, see below |
 | ERC-8021 tag on every counted transaction | Code `celo_f773b40b8326`, the tag issued with our Loops House entry, from Dec 6. Earlier transactions, including those listed below, carry `celo_5f1040dc26ca` = `codeFromRepo("pope-h/celo-payout-agent")`, which we used before enrolling. The code is set in `.env` as `ATTRIBUTION_CODE` and appended in [`src/attribution.ts`](src/attribution.ts) to every swap, transfer and registration, and checked with `verifyTx` after each one |
 | ERC-8004 identity | Agent **10255** on the Identity Registry `0x8004A169…a432`, owned by the agent wallet. [Register](https://celoscan.io/tx/0x50c63be06a45a17b9eb50d43690ca3ca061f70eda5c1e63ea27508264a915824), [update](https://celoscan.io/tx/0xceb228e7bdb438a219978824cffb7d4509f6c5f02cf5c5caec35e3523a427cf3). Registration file also served at [/.well-known/agent-registration.json](https://payout.zplague.xyz/.well-known/agent-registration.json) |
 | Altana smart agentic wallet (Track 4) | The treasury sits in the owner's Altana wallet; the agent's key holds a session limited to USD₮ transfers, 20 USD₮ a day, expiring Dec 12. [Grant](https://celoscan.io/tx/0x71b711a3773dafc38560b958bbc3d633507ce67967cd0d25e2cb7942f6daf1ad), see below |
@@ -43,7 +43,17 @@ USD₮ to cNGN (Nigeria), wBRL (Brazil), wARS (Argentina) and IDRX (Indonesia) o
 
 ### A named user: Henry
 
-Henry, who is not on the team, was paid **10,000 cNGN** on Dec 6 to his own wallet `0xe481…B9C5`. Job `a5156c33`, [public receipt](https://payout.zplague.xyz/r/a5156c33). The owner approved with a passkey, and the agent did the rest in three transactions, each checked with `verifyTx`:
+Henry, who is not on the team, is paid in cNGN to his own wallet `0xe481…B9C5`. The owner approves with a passkey, and the agent does the rest in three transactions, each checked with `verifyTx`.
+
+**Dec 6, 5,000 cNGN, under our entry's tag.** Job `b89496e0`, [public receipt](https://payout.zplague.xyz/r/b89496e0).
+
+| Step | Transaction | Tags found |
+|---|---|---|
+| Fund: 3.440016 USD₮ pulled from the owner's Altana wallet | [0x886b57bb…](https://celoscan.io/tx/0x886b57bb2092c626b059d9b7abe99b29d18860fe17775a303808c7922523b7e1) | `altana`, `celo_f773b40b8326` |
+| Swap: 3.42686 USD₮ to 5,000 cNGN at 1,459.0616 per USD₮, fee 0.000685 USD₮ | [0x648f9795…](https://celoscan.io/tx/0x648f97958d60d86a39bb218e3ee08d910a26836d52ed93192cdc7f26b070260c) | `celo_f773b40b8326` |
+| Pay: 5,000 cNGN to Henry | [0x15de6a47…](https://celoscan.io/tx/0x15de6a4794d4091023e08c8f00434eff2de5e795adc341528f4795905023af98) | `celo_f773b40b8326` |
+
+**Dec 6, 10,000 cNGN, before enrolling** (earlier tag). Job `a5156c33`, [public receipt](https://payout.zplague.xyz/r/a5156c33).
 
 | Step | Transaction | Tags found |
 |---|---|---|
