@@ -546,7 +546,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     });
   }
 
-  const m = path.match(/^\/api\/jobs\/([a-f0-9]{8})(?:\/(approve|cancel)(?:\/(options))?)?$/);
+  const m = path.match(/^\/api\/jobs\/([a-f0-9]{8})(?:\/(approve|cancel|retry)(?:\/(options))?)?$/);
   if (!m) return send(res, 404, { error: "Not found" });
   const id = m[1]!;
 
@@ -567,6 +567,20 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     cancelLines(job);
     saveJob(job);
     return send(res, 200, { job: view(job) });
+  }
+
+  // Retry runs the failed lines again under the mandate already approved, so
+  // no new passkey: the cap, the recipients and the expiry still bind, and
+  // the run skips paid lines. An expired mandate needs a new plan.
+  if (post && m[2] === "retry" && !m[3]) {
+    const job = loadJob(id);
+    if (!job.mandate) throw new HttpError(409, "Approve the plan first");
+    if (job.cancelledAt) throw new HttpError(409, "This plan was cancelled");
+    if (active.has(id)) throw new HttpError(409, "Already running");
+    if (Date.parse(job.mandate.expiresAt) <= Date.now()) throw new HttpError(409, "The approval has expired. Start a new payout for the lines that failed.");
+    if (!job.lines.some((l) => l.status === "failed")) throw new HttpError(409, "Nothing to retry");
+    startRun(id);
+    return send(res, 202, { job: view(loadJob(id)) });
   }
 
   if (post && m[2] === "approve" && m[3]) {

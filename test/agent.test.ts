@@ -264,20 +264,41 @@ describe("funding from the owner's Altana wallet", () => {
     expect(retried.lines.map((l) => l.status)).toEqual(["paid", "paid"]);
   });
 
-  it("explains a quote refused for lack of USDT as a price above the cap", async () => {
+  const SHORT = "Textile error: Your wallet does not hold enough of the sell token to settle this trade";
+
+  it("waits and asks again when Textile still counts the USDT as busy", async () => {
     approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }, { who: BOB, usdt: 1_000_000n, out: 1_500_000_000n }]));
     let n = 0;
     const { rails, calls } = fakeRails({
-      async fund() { return undefined; },
       async quote(req) {
-        if (n++ === 1) throw new Error("Textile error: Your wallet does not hold enough of the sell token to settle this trade");
+        n++;
+        if (n === 2 || n === 3) throw new Error(SHORT);
+        return { status: "quoted", quote: quoteFor(1_000_000n, req.buyAmount ?? 0n) };
+      },
+    });
+    const done = await runJob("abcd1234", rails, opts);
+    expect(done.lines.map((l) => l.status)).toEqual(["paid", "paid"]);
+    expect(calls.swaps).toBe(2);
+  });
+
+  it("gives up with a clear reason, sends nothing, and the retry pays only that line", async () => {
+    approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }, { who: BOB, usdt: 1_000_000n, out: 1_500_000_000n }]));
+    let n = 0;
+    const { rails, calls } = fakeRails({
+      async quote(req) {
+        if (n++ >= 1) throw new Error(SHORT);
         return { status: "quoted", quote: quoteFor(1_000_000n, req.buyAmount ?? 0n) };
       },
     });
     const done = await runJob("abcd1234", rails, opts);
     expect(done.lines.map((l) => l.status)).toEqual(["paid", "failed"]);
-    expect(done.lines[1]?.error).toMatch(/^price_above_cap: .*nothing was sent/);
+    expect(done.lines[1]?.error).toMatch(/^usdt_short: .*nothing was sent/);
     expect(calls.swaps).toBe(1);
+
+    const again = fakeRails();
+    const retried = await runJob("abcd1234", again.rails, opts);
+    expect(retried.lines.map((l) => l.status)).toEqual(["paid", "paid"]);
+    expect(again.calls.swaps).toBe(1);
   });
 
   it("does not pull again once every line is swapped or paid", async () => {

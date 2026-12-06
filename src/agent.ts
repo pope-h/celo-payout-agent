@@ -100,16 +100,13 @@ async function fund(job: Job, rails: Rails, log: (m: string) => void): Promise<b
   }
 }
 
-// Textile refuses a firm quote when the taker holds less USDT than the trade
-// costs. With Altana funding the agent holds exactly what the plan's cap
-// leaves, so that refusal means the live price rose above what the owner
-// approved. Thin corridors often quote above their preview. Say so plainly.
-export function explainQuoteError(e: Error, fundedPerPlan: boolean): string {
-  if (!/does not hold enough of the sell token/i.test(e.message)) return e.message;
-  return fundedPerPlan
-    ? "price_above_cap: the live price for this payout is higher than what you approved, so nothing was sent for it. Try a smaller amount or another currency"
-    : "low_float: the agent wallet holds too little USDT for this payout, so nothing was sent for it. Top up the agent and run again";
-}
+// Textile refuses a firm quote when it counts less free USDT in the taker
+// than the trade costs. Seen live right after an earlier payout in the same
+// run, with enough USDT on chain: the earlier trade still counts against the
+// balance for a short while. So the agent waits and asks again first.
+const isUsdtShort = (e: Error) => /does not hold enough of the sell token/i.test(e.message);
+const USDT_SHORT =
+  "usdt_short: Textile counted less free USDT in the agent than this payout costs, so nothing was sent for it. This usually clears within a minute of an earlier payout, retry it";
 
 function fail(line: Line, reason: string): false {
   line.status = "failed";
@@ -145,12 +142,19 @@ async function swap(job: Job, line: Line, rails: Rails, retryDelayMs: number, lo
   log(`line ${line.index}: quoting ${line.symbol} on Textile`);
   let quote: FirmQuote | undefined;
   let reason = "";
+  let shortTries = 0;
   for (let i = 0; i < 3 && !quote; i++) {
     let r: Awaited<ReturnType<Rails["quote"]>>;
     try {
       r = await rails.quote({ sellToken: TOKENS.USDT, buyToken: line.token, buyAmount: line.amountOut });
     } catch (e) {
-      return fail(line, explainQuoteError(e as Error, !!rails.fund));
+      if (!isUsdtShort(e as Error)) throw e;
+      // Four waits, about 30 s in all, then give up with a clear reason.
+      if (++shortTries > 4) return fail(line, USDT_SHORT);
+      log(`line ${line.index}: Textile still counts the agent's USDT as busy, waiting before asking again`);
+      await sleep(retryDelayMs * 5);
+      i--;
+      continue;
     }
     if (r.status === "quoted") quote = r.quote;
     else {

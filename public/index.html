@@ -560,6 +560,7 @@
             <div><dt>Expires</dt><dd id="mExp"></dd></div>
             <div><dt>Plan hash</dt><dd class="mono" id="mHash"></dd></div>
           </dl>
+          <button class="btn hidden" id="retryBtn" type="button">Retry failed payouts</button>
           <button class="btn ghost danger hidden" id="cancelRunBtn" type="button">Cancel remaining payouts</button>
           <button class="btn ghost" id="newPlan" type="button">Start a new payout</button>
         </div>
@@ -784,8 +785,8 @@
     if (code.startsWith("depth_")) return "This corridor does not have enough depth for this size right now. Try a smaller amount.";
     if (code === "mandate") return `Blocked by the mandate: ${detail}.`;
     if (code === "no_quote") return `No maker quoted this payout. ${detail}`;
+    if (code === "usdt_short") return "Textile counted less free USD₮ in the agent than this payout costs, so nothing was sent for it. This usually clears within a minute of an earlier payout: retry it.";
     if (code === "price_above_cap") return "The live price rose above what you approved, so nothing was sent for this payout. Try a smaller amount or another currency.";
-    if (code === "low_float") return "The agent holds too little USD₮ for this payout, so nothing was sent for it.";
     return reason;
   }
   const AV = ["#454ADE", "#792EC2", "#297714", "#C98A2E", "#1D1E49", "#2F7FC1"];
@@ -891,6 +892,7 @@
     show("mandateBox", !!m);
     // A run can be cancelled while payouts remain that nothing was sent for.
     show("cancelRunBtn", !!m && !job.cancelledAt && job.lines.some((l) => ["planned", "failed"].includes(l.status)));
+    show("retryBtn", !!m && !job.cancelledAt && !job.running && Date.parse(m.expiresAt) > Date.now() && job.lines.some((l) => l.status === "failed"));
     if (job.guest) {
       // Guests see the price, not the treasury checks.
     } else if (cancelledDraft) {
@@ -1405,6 +1407,19 @@
   }
   $("discardBtn").onclick = () => cancelPlan(true);
   $("cancelRunBtn").onclick = () => cancelPlan(false);
+
+  // Retrying stays inside the approved mandate: same lines, same cap, same
+  // expiry. Paid lines are skipped, so nobody is paid twice.
+  $("retryBtn").onclick = async () => {
+    if (!job) return;
+    busy($("retryBtn"), true, "Retrying");
+    try {
+      job = (await post(`/api/jobs/${job.id}/retry`)).job;
+      render();
+      if (!timer) timer = setInterval(() => refresh().catch((e) => alertBox("planErr", e.message)), 2000);
+    } catch (e) { alertBox("planErr", e.message); }
+    finally { busy($("retryBtn"), false); }
+  };
 
   $("newPlan").onclick = () => {
     if (timer) { clearInterval(timer); timer = null; }
