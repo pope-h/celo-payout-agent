@@ -1,6 +1,8 @@
 # Payout Agent
 
-Pay people in their own currency on Celo. You say who to pay and how much in naira, reais, pesos or rupiah. The agent prices every payout live on Textile FX, refuses what the market cannot fill, waits for you to approve with a passkey, pulls only what that plan needs from your Altana smart agentic wallet, converts USD₮ and pays each wallet. Then it writes a receipt that shows the rate it actually got.
+Pay people in their own currency on Celo. You say who to pay and how much in naira, reais, pesos or rupiah. The agent prices every payout live on Textile FX, refuses what the market cannot fill, waits for you to approve with a passkey, pulls up to that plan's cap from your Altana smart agentic wallet, converts USD₮ and pays each wallet. Then it writes a receipt that shows the rate it actually got.
+
+Today, paying someone in Lagos or Jakarta from abroad means a bank wire or an exchange account on both ends, and days of waiting. Here the owner types one line and approves once; the recipient needs only a Celo wallet such as MiniPay, and is paid in their own currency in about a minute.
 
 **Live:** https://payout.zplague.xyz (click *Try it as a guest* to price real payouts without signing in) · **A real receipt:** https://payout.zplague.xyz/r/b89496e0
 
@@ -35,11 +37,23 @@ USD₮ to cNGN (Nigeria), wBRL (Brazil), wARS (Argentina) and IDRX (Indonesia) o
 |---|---|
 | Celo mainnet, Textile FX conversion in a listed corridor | Proof swap [0xbd40e823…](https://celoscan.io/tx/0xbd40e823108fa8162d48c74e71f52c75a3d032a4785e10018341c295f532e192), plus the payout run below |
 | Local stablecoin paid to a named user outside the team | **Henry** received 5,000 cNGN under our entry tag (and 10,000 earlier), funded from Altana, see below |
-| ERC-8021 tag on every counted transaction | Code `celo_f773b40b8326`, the tag issued with our Loops House entry, from Dec 6. Earlier transactions, including those listed below, carry `celo_5f1040dc26ca` = `codeFromRepo("pope-h/celo-payout-agent")`, which we used before enrolling. The code is set in `.env` as `ATTRIBUTION_CODE` and appended in [`src/attribution.ts`](src/attribution.ts) to every swap, transfer and registration, and checked with `verifyTx` after each one |
+| ERC-8021 tag on every counted transaction | Code `celo_f773b40b8326`, the tag issued with our Loops House entry, from Dec 6. Earlier transactions, including those listed below, carry `celo_5f1040dc26ca` = `codeFromRepo("pope-h/celo-payout-agent")`, which we used before enrolling. The code is set in `.env` as `ATTRIBUTION_CODE` and appended by [`src/attribution.ts`](src/attribution.ts) to every transaction the agent's key sends: swaps, payments, the ERC-8004 registration and, from Dec 6, token approvals (earlier approvals were untagged). After each swap and payment, `verifyTx` reads the tag back from the chain and the receipt shows it; it records the result and does not block a payment. Altana pulls are sent by Altana's relay and carry `altana` plus our code |
 | ERC-8004 identity | Agent **10255** on the Identity Registry `0x8004A169…a432`, owned by the agent wallet. [Register](https://celoscan.io/tx/0x50c63be06a45a17b9eb50d43690ca3ca061f70eda5c1e63ea27508264a915824), [update](https://celoscan.io/tx/0xceb228e7bdb438a219978824cffb7d4509f6c5f02cf5c5caec35e3523a427cf3). Registration file also served at [/.well-known/agent-registration.json](https://payout.zplague.xyz/.well-known/agent-registration.json) |
 | Altana smart agentic wallet (Track 4) | The treasury sits in the owner's Altana wallet; the agent's key holds a session limited to USD₮ transfers, 20 USD₮ a day, expiring Dec 12. [Grant](https://celoscan.io/tx/0x71b711a3773dafc38560b958bbc3d633507ce67967cd0d25e2cb7942f6daf1ad), see below |
 | Self Agent ID (recommended) | Registered and verified on Celo Sepolia, see below |
 | Public repo, no keys | This repository. Keys live only in `.env`, which is ignored |
+
+### Every corridor, on chain
+
+Conversions sent by the agent through Textile FX on Celo mainnet. The first three carry our entry tag `celo_f773b40b8326`.
+
+| Corridor | Conversion | Payment | Receipt |
+|---|---|---|---|
+| USD₮ to cNGN, 5,000 to Henry | [0x648f9795…](https://celoscan.io/tx/0x648f97958d60d86a39bb218e3ee08d910a26836d52ed93192cdc7f26b070260c) | [0x15de6a47…](https://celoscan.io/tx/0x15de6a4794d4091023e08c8f00434eff2de5e795adc341528f4795905023af98) | [b89496e0](https://payout.zplague.xyz/r/b89496e0) |
+| USD₮ to IDRX, 20,000 | [0x42f435a0…](https://celoscan.io/tx/0x42f435a0bb50544ec2851c33d82d7c4630fd4b9de56092c6af754dd2f83957fc) | [0x577331fc…](https://celoscan.io/tx/0x577331fc347c4aea6debba45927caf26b6104286de83572c6b8bddaf92808f9a) | [0991d15b](https://payout.zplague.xyz/r/0991d15b) |
+| USD₮ to cNGN, 1,500 | [0x8d046fb9…](https://celoscan.io/tx/0x8d046fb9ae4d226006d9e6b3a91fce228590d98b4615d28b5d7e0bf3b2c8cdb1) | [0x5f3a0263…](https://celoscan.io/tx/0x5f3a026333022afb47fb76fe3d3b19ac515e762966389b1896f6bbcce896a232) | [0991d15b](https://payout.zplague.xyz/r/0991d15b) |
+| USD₮ to wBRL, 6 (earlier tag) | [0x8dbea954…](https://celoscan.io/tx/0x8dbea9546cd87eaab4ecad5bba11f349be38b49c6df9f731f49644e4fec9bd23) | [0x5cbf8824…](https://celoscan.io/tx/0x5cbf8824fe7b9aadb0dee750e8be1bc428b0f6c2ad35ab2b85c27bdd546f1b9e) | [0809d1ed](https://payout.zplague.xyz/r/0809d1ed) |
+| USD₮ to wARS | Priced live on the page and in guest mode; no payout sent yet | | |
 
 ### A named user: Henry
 
@@ -117,11 +131,18 @@ Node 20 or newer.
 ```sh
 npm install
 cp .env.example .env     # AGENT_PRIVATE_KEY, ATTRIBUTION_CODE, OWNER_TOKEN (openssl rand -hex 24)
-npm test                 # 40 tests, no network
+npm test                 # 47 tests, no network
 npm run build && npm start
 ```
 
 Open **http://localhost:8787** (passkeys do not accept `127.0.0.1`), enter `OWNER_TOKEN` as the setup code and save a passkey.
+
+**Reproduce a real payout on Celo mainnet:**
+
+1. Fund the agent's address with about 0.5 CELO for gas (each payout costs a few thousandths of a CELO), and either a little USD₮ as its float or an Altana allowance (see below).
+2. Type `Pay 0x<recipient> 1500 NGN`, then **Price payouts**. Textile's minimum is about 1 USD₮ per line.
+3. **Approve and pay**, and confirm with the passkey. The run pulls from Altana if set up, swaps and pays, in about a minute.
+4. Open the receipt: rate, fee, Celoscan links and the tag `verifyTx` found on each transaction. **Share** gives the public link.
 
 Also useful:
 
@@ -166,7 +187,10 @@ Deployment notes for a small shared server are in [`deploy/lighthouse/README.md`
 - **Depth moves.** Textile has no partial fills: if no maker covers a size, there is no quote. wBRL depth has swung from about $1,400 to under $10 during the event. The agent refuses such lines instead of guessing.
 - **One owner per deployment.** Each deployment has one wallet and one owner. That is deliberate, since the mandate only ever governs that owner's money.
 - **Fee.** Textile states a 1 bp taker fee. We measured about 2 bp (0.0002 USD₮ per 1 USD₮), and receipts show the actual fee per line.
-- **Altana pulls are submitted by Altana's relay.** The relay sends the transaction and pays its gas, so the pull carries Altana's tag alongside ours (`altana`, `celo_5f1040dc26ca`, as `verifyTx` reports for Henry's run). The swaps and payments are sent by the agent's own key and carry only ours.
+- **Altana pulls are submitted by Altana's relay.** The relay sends the transaction and pays its gas, so the pull carries Altana's tag alongside ours (`altana`, `celo_f773b40b8326`, as `verifyTx` reports for Henry's run). The swaps and payments are sent by the agent's own key and carry only ours.
+- **The pull is sized to the cap, not the exact cost.** The agent tops itself up to the plan's remaining cap, which includes the price buffer shown at approval. Whatever a run does not spend stays in the agent's float and is used first by the next plan.
+- **Makers may deliver a little more than asked.** The recipient always gets exactly the planned amount. Any extra from the swap stays in the agent's float, and the receipt says so.
+- **The Altana session is live during judging.** It allows USD₮ transfers only, 20 a day, and expires on Dec 12. The owner will revoke it after judging, in one transaction with `scripts/altana.ts revoke --send`.
 - `npm audit` flags issues in dev-only packages (the test runner, and `ws` through `ethers` in the Self SDK). None of them ship in the server image. The Self SDK is BUSL-1.1 licensed and used only by the registration script.
 
 ## Provenance

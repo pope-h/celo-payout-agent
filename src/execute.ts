@@ -47,12 +47,14 @@ export function liveRails(): Rails {
       const sell = quote.approval.to; // Textile's approval is on the sell token
       const allowance = await pub.readContract({ address: sell, abi: erc20Abi, functionName: "allowance", args: [me, quote.reactor] });
       if (allowance >= quote.takerPays) return undefined;
+      // Approvals carry the tag too: every transaction the agent sends counts.
       if (allowance > 0n) {
         // USDT-style tokens reject nonzero to nonzero approvals.
-        const reset = await wallet.writeContract({ address: sell, abi: erc20Abi, functionName: "approve", args: [quote.reactor, 0n] });
+        const data = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [quote.reactor, 0n] });
+        const reset = await wallet.sendTransaction({ to: sell, data: withTag(data), value: 0n });
         await pub.waitForTransactionReceipt({ hash: reset });
       }
-      const hash = await wallet.sendTransaction({ to: quote.approval.to, data: quote.approval.data, value: 0n });
+      const hash = await wallet.sendTransaction({ to: quote.approval.to, data: withTag(quote.approval.data), value: 0n });
       const r = await pub.waitForTransactionReceipt({ hash });
       if (r.status !== "success") throw new Error("approval reverted");
       return hash;

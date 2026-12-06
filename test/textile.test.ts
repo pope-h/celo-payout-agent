@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { checkDepth, isFresh, ratePerUnit, type FirmQuote, type PairLevels } from "../src/textile.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkDepth, isFresh, ratePerUnit, requestQuote, type FirmQuote, type PairLevels } from "../src/textile.js";
 import { TOKENS } from "../src/tokens.js";
 
 const pair = (min: bigint, max: bigint): PairLevels => ({
@@ -43,5 +43,51 @@ describe("isFresh", () => {
   it("rejects a quote inside the margin", () => {
     expect(isFresh(q, 5_000, 96_000)).toBe(false);
     expect(isFresh(q, 5_000, 90_000)).toBe(true);
+  });
+});
+
+// The quote guards in requestQuote, against a stubbed Textile response. A
+// quote is never trusted: each of these must be refused before any swap.
+describe("requestQuote guards", () => {
+  const TAKER = "0x376DCF3b73978bb4f5c37646483F247007e884FD" as const;
+  const OTHER = "0x0000000000000000000000000000000000000001" as const;
+  const sign = async () => "0x" as `0x${string}`;
+  const tx = { to: TOKENS.USDT, data: "0x", value: "0", chainId: 42220 };
+  const respond = (quote: Record<string, unknown>, swapValue = "0") => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({
+      data: {
+        status: "quoted", rfqId: "rfq_test", claimToken: "c",
+        quote: {
+          sellAmount: "1000000", buyAmount: "1500000000", feeAmount: "200", takerPays: "1000200",
+          rateRay: "1", expiresAt: new Date(Date.now() + 30_000).toISOString(),
+          orderDeadline: new Date(Date.now() + 60_000).toISOString(),
+          reactor: TOKENS.USDT, taker: TAKER, ...quote,
+        },
+        transactions: { approval: tx, swap: { ...tx, value: swapValue } },
+      },
+    }), { status: 200 }));
+  };
+  afterEach(() => vi.unstubAllGlobals());
+  const buy = { sellToken: TOKENS.USDT, buyToken: TOKENS.cNGN, buyAmount: 1_500_000_000n };
+
+  it("accepts a quote that matches the request", async () => {
+    respond({});
+    expect((await requestQuote(buy, TAKER, sign)).status).toBe("quoted");
+  });
+  it("refuses a quote that delivers less than requested", async () => {
+    respond({ buyAmount: "1499999999" });
+    await expect(requestQuote(buy, TAKER, sign)).rejects.toThrow(/below the requested amount/);
+  });
+  it("refuses a quote that costs more than the sell amount allowed", async () => {
+    respond({ takerPays: "1000001" });
+    await expect(requestQuote({ sellToken: TOKENS.USDT, buyToken: TOKENS.cNGN, sellAmount: 1_000_000n }, TAKER, sign)).rejects.toThrow(/exceeds requested sellAmount/);
+  });
+  it("refuses a quote made out to another taker", async () => {
+    respond({ taker: OTHER });
+    await expect(requestQuote(buy, TAKER, sign)).rejects.toThrow(/taker mismatch/);
+  });
+  it("refuses a swap that carries a non-zero value", async () => {
+    respond({}, "1");
+    await expect(requestQuote(buy, TAKER, sign)).rejects.toThrow(/non-zero swap value/);
   });
 });

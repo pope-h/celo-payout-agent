@@ -11,6 +11,10 @@ function lineBlock(job: Job, l: Line): string {
   if (l.rate) rows.push(`  Rate captured: 1 USDT = ${l.rate} ${l.symbol} (quote ${l.quoteId})`);
   if (l.takerPays !== undefined)
     rows.push(`  Cost: ${formatUnits(l.takerPays, job.usdtDecimals)} USDT, of which fee ${formatUnits(l.feeAmount ?? 0n, job.usdtDecimals)} USDT`);
+  // Makers may deliver a little more than asked. The recipient gets exactly
+  // the planned amount; the rest stays in the agent's float, and we say so.
+  if (l.received !== undefined && l.received > l.amountOut)
+    rows.push(`  Swap delivered ${formatUnits(l.received, l.decimals)} ${l.symbol}; the extra ${formatUnits(l.received - l.amountOut, l.decimals)} stays in the agent's float`);
   if (l.swapHash) rows.push(`  Swap: ${CELOSCAN}${l.swapHash}  tag ${l.swapTag?.join(",") ?? "not found"}`);
   if (l.transferHash) rows.push(`  Payment: ${CELOSCAN}${l.transferHash}  tag ${l.transferTag?.join(",") ?? "not found"}`);
   if (l.revertedSwapHash) rows.push(`  Earlier swap reverted, no funds moved: ${CELOSCAN}${l.revertedSwapHash}`);
