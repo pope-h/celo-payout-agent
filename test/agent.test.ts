@@ -264,6 +264,22 @@ describe("funding from the owner's Altana wallet", () => {
     expect(retried.lines.map((l) => l.status)).toEqual(["paid", "paid"]);
   });
 
+  it("explains a quote refused for lack of USDT as a price above the cap", async () => {
+    approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }, { who: BOB, usdt: 1_000_000n, out: 1_500_000_000n }]));
+    let n = 0;
+    const { rails, calls } = fakeRails({
+      async fund() { return undefined; },
+      async quote(req) {
+        if (n++ === 1) throw new Error("Textile error: Your wallet does not hold enough of the sell token to settle this trade");
+        return { status: "quoted", quote: quoteFor(1_000_000n, req.buyAmount ?? 0n) };
+      },
+    });
+    const done = await runJob("abcd1234", rails, opts);
+    expect(done.lines.map((l) => l.status)).toEqual(["paid", "failed"]);
+    expect(done.lines[1]?.error).toMatch(/^price_above_cap: .*nothing was sent/);
+    expect(calls.swaps).toBe(1);
+  });
+
   it("does not pull again once every line is swapped or paid", async () => {
     approved(job([{ who: ADA, usdt: 1_000_000n, out: 1_500_000_000n }]));
     let pulls = 0;

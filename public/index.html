@@ -784,6 +784,8 @@
     if (code.startsWith("depth_")) return "This corridor does not have enough depth for this size right now. Try a smaller amount.";
     if (code === "mandate") return `Blocked by the mandate: ${detail}.`;
     if (code === "no_quote") return `No maker quoted this payout. ${detail}`;
+    if (code === "price_above_cap") return "The live price rose above what you approved, so nothing was sent for this payout. Try a smaller amount or another currency.";
+    if (code === "low_float") return "The agent holds too little USD₮ for this payout, so nothing was sent for it.";
     return reason;
   }
   const AV = ["#454ADE", "#792EC2", "#297714", "#C98A2E", "#1D1E49", "#2F7FC1"];

@@ -100,6 +100,17 @@ async function fund(job: Job, rails: Rails, log: (m: string) => void): Promise<b
   }
 }
 
+// Textile refuses a firm quote when the taker holds less USDT than the trade
+// costs. With Altana funding the agent holds exactly what the plan's cap
+// leaves, so that refusal means the live price rose above what the owner
+// approved. Thin corridors often quote above their preview. Say so plainly.
+export function explainQuoteError(e: Error, fundedPerPlan: boolean): string {
+  if (!/does not hold enough of the sell token/i.test(e.message)) return e.message;
+  return fundedPerPlan
+    ? "price_above_cap: the live price for this payout is higher than what you approved, so nothing was sent for it. Try a smaller amount or another currency"
+    : "low_float: the agent wallet holds too little USDT for this payout, so nothing was sent for it. Top up the agent and run again";
+}
+
 function fail(line: Line, reason: string): false {
   line.status = "failed";
   line.error = reason;
@@ -135,7 +146,12 @@ async function swap(job: Job, line: Line, rails: Rails, retryDelayMs: number, lo
   let quote: FirmQuote | undefined;
   let reason = "";
   for (let i = 0; i < 3 && !quote; i++) {
-    const r = await rails.quote({ sellToken: TOKENS.USDT, buyToken: line.token, buyAmount: line.amountOut });
+    let r: Awaited<ReturnType<Rails["quote"]>>;
+    try {
+      r = await rails.quote({ sellToken: TOKENS.USDT, buyToken: line.token, buyAmount: line.amountOut });
+    } catch (e) {
+      return fail(line, explainQuoteError(e as Error, !!rails.fund));
+    }
     if (r.status === "quoted") quote = r.quote;
     else {
       reason = r.reason;
