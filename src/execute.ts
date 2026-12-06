@@ -81,9 +81,18 @@ export function liveRails(): Rails {
       return transfersTo(r.logs, token, to).some((l) => l.args.value === amount);
     },
 
+    // A public RPC can return the receipt before every node serves the
+    // transaction itself, so a lookup right after mining may miss the tag.
+    // Seen live on a payment that was tagged on chain. Ask a few times.
     async tagOf(hash) {
-      const t = await verifyTx({ client: pub, hash });
-      return t?.codes ?? null;
+      for (let i = 0; ; i++) {
+        try {
+          const t = await verifyTx({ client: pub, hash });
+          if (t?.codes?.length) return t.codes;
+        } catch {}
+        if (i === 3) return null;
+        await new Promise((r) => setTimeout(r, 2_000));
+      }
     },
 
     fund: (needed) => topUp(pub, needed),

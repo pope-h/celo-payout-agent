@@ -45,7 +45,7 @@ USD₮ to cNGN (Nigeria), wBRL (Brazil), wARS (Argentina) and IDRX (Indonesia) o
 
 ### Every corridor, on chain
 
-Conversions sent by the agent through Textile FX on Celo mainnet. The first three carry our entry tag `celo_f773b40b8326`.
+Conversions sent by the agent through Textile FX on Celo mainnet. All but the wBRL row carry our entry tag `celo_f773b40b8326`.
 
 | Corridor | Conversion | Payment | Receipt |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Conversions sent by the agent through Textile FX on Celo mainnet. The first thre
 | USD₮ to IDRX, 20,000 | [0x42f435a0…](https://celoscan.io/tx/0x42f435a0bb50544ec2851c33d82d7c4630fd4b9de56092c6af754dd2f83957fc) | [0x577331fc…](https://celoscan.io/tx/0x577331fc347c4aea6debba45927caf26b6104286de83572c6b8bddaf92808f9a) | [0991d15b](https://payout.zplague.xyz/r/0991d15b) |
 | USD₮ to cNGN, 1,500 | [0x8d046fb9…](https://celoscan.io/tx/0x8d046fb9ae4d226006d9e6b3a91fce228590d98b4615d28b5d7e0bf3b2c8cdb1) | [0x5f3a0263…](https://celoscan.io/tx/0x5f3a026333022afb47fb76fe3d3b19ac515e762966389b1896f6bbcce896a232) | [0991d15b](https://payout.zplague.xyz/r/0991d15b) |
 | USD₮ to wBRL, 6 (earlier tag) | [0x8dbea954…](https://celoscan.io/tx/0x8dbea9546cd87eaab4ecad5bba11f349be38b49c6df9f731f49644e4fec9bd23) | [0x5cbf8824…](https://celoscan.io/tx/0x5cbf8824fe7b9aadb0dee750e8be1bc428b0f6c2ad35ab2b85c27bdd546f1b9e) | [0809d1ed](https://payout.zplague.xyz/r/0809d1ed) |
-| USD₮ to wARS | Priced live on the page and in guest mode; no payout sent yet | | |
+| USD₮ to wARS, 2,000 to Henry | [0x12d6816f…](https://celoscan.io/tx/0x12d6816fd3eb2973da5826bffe1b07da4b92e7019c737d6f358f6705d0437ae9) | [0x7c93454b…](https://celoscan.io/tx/0x7c93454b26c64bafe3356345615d263d4db7be55c5c54b936a6ecf37e4cf666a) | [ad28a274](https://payout.zplague.xyz/r/ad28a274) |
 
 ### A named user: Henry
 
