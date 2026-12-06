@@ -37,7 +37,7 @@ USD₮ to cNGN (Nigeria), wBRL (Brazil), wARS (Argentina) and IDRX (Indonesia) o
 |---|---|
 | Celo mainnet, Textile FX conversion in a listed corridor | Proof swap [0xbd40e823…](https://celoscan.io/tx/0xbd40e823108fa8162d48c74e71f52c75a3d032a4785e10018341c295f532e192), plus the payout run below |
 | Local stablecoin paid to a named user outside the team | **Henry** received 5,000 cNGN under our entry tag (and 10,000 earlier), funded from Altana, see below |
-| ERC-8021 tag on every counted transaction | Code `celo_f773b40b8326`, the tag issued with our Loops House entry, from Dec 6. Earlier transactions, including those listed below, carry `celo_5f1040dc26ca` = `codeFromRepo("pope-h/celo-payout-agent")`, which we used before enrolling. The code is set in `.env` as `ATTRIBUTION_CODE` and appended by [`src/attribution.ts`](src/attribution.ts) to every transaction the agent's key sends: swaps, payments, the ERC-8004 registration and, from Dec 6, token approvals (earlier approvals were untagged). After each swap and payment, `verifyTx` reads the tag back from the chain and the receipt shows it; it records the result and does not block a payment. Altana pulls are sent by Altana's relay and carry `altana` plus our code |
+| ERC-8021 tag on every counted transaction | Code `celo_f773b40b8326`, the tag issued with our Loops House entry, from Dec 6. Earlier transactions, including those listed below, carry `celo_5f1040dc26ca` = `codeFromRepo("pope-h/celo-payout-agent")`, which we used before enrolling. The code is set in `.env` as `ATTRIBUTION_CODE` and appended by [`src/attribution.ts`](src/attribution.ts) to every transaction the agent's key sends: swaps, payments, the ERC-8004 registration and, from Dec 6, token approvals (earlier approvals were untagged). After each Altana pull, swap and payment, `verifyTx` reads the tag back from the chain and the receipt shows it; it records the result and does not block a payment. Approvals are tagged but not read back. Altana pulls are sent by Altana's relay, which adds `altana` beside our code |
 | ERC-8004 identity | Agent **10255** on the Identity Registry `0x8004A169…a432`, owned by the agent wallet. [Register](https://celoscan.io/tx/0x50c63be06a45a17b9eb50d43690ca3ca061f70eda5c1e63ea27508264a915824), [update](https://celoscan.io/tx/0xceb228e7bdb438a219978824cffb7d4509f6c5f02cf5c5caec35e3523a427cf3). Registration file also served at [/.well-known/agent-registration.json](https://payout.zplague.xyz/.well-known/agent-registration.json) |
 | Altana smart agentic wallet (Track 4) | The treasury sits in the owner's Altana wallet; the agent's key holds a session limited to USD₮ transfers, 20 USD₮ a day, expiring Dec 12. [Grant](https://celoscan.io/tx/0x71b711a3773dafc38560b958bbc3d633507ce67967cd0d25e2cb7942f6daf1ad), see below |
 | Self Agent ID (recommended) | Registered and verified on Celo Sepolia, see below |
@@ -50,14 +50,14 @@ Conversions sent by the agent through Textile FX on Celo mainnet. All but the wB
 | Corridor | Conversion | Payment | Receipt |
 |---|---|---|---|
 | USD₮ to cNGN, 5,000 to Henry | [0x648f9795…](https://celoscan.io/tx/0x648f97958d60d86a39bb218e3ee08d910a26836d52ed93192cdc7f26b070260c) | [0x15de6a47…](https://celoscan.io/tx/0x15de6a4794d4091023e08c8f00434eff2de5e795adc341528f4795905023af98) | [b89496e0](https://payout.zplague.xyz/r/b89496e0) |
-| USD₮ to IDRX, 20,000 | [0x42f435a0…](https://celoscan.io/tx/0x42f435a0bb50544ec2851c33d82d7c4630fd4b9de56092c6af754dd2f83957fc) | [0x577331fc…](https://celoscan.io/tx/0x577331fc347c4aea6debba45927caf26b6104286de83572c6b8bddaf92808f9a) | [0991d15b](https://payout.zplague.xyz/r/0991d15b) |
+| USD₮ to IDRX, 20,000 | [0x42f435a0…](https://celoscan.io/tx/0x42f435a0bb50544ec2851c33d82d7c4630fd4b9de56092c6af754dd2f83957fc) | [0x577331fc…](https://celoscan.io/tx/0x577331fc347c4aea6debba45927caf26b6104286de83572c6b8bddaf92808f9a) | [0991d15b](https://payout.zplague.xyz/r/0991d15b) (one plan, two lines) |
 | USD₮ to cNGN, 1,500 | [0x8d046fb9…](https://celoscan.io/tx/0x8d046fb9ae4d226006d9e6b3a91fce228590d98b4615d28b5d7e0bf3b2c8cdb1) | [0x5f3a0263…](https://celoscan.io/tx/0x5f3a026333022afb47fb76fe3d3b19ac515e762966389b1896f6bbcce896a232) | [0991d15b](https://payout.zplague.xyz/r/0991d15b) |
 | USD₮ to wBRL, 6 (earlier tag) | [0x8dbea954…](https://celoscan.io/tx/0x8dbea9546cd87eaab4ecad5bba11f349be38b49c6df9f731f49644e4fec9bd23) | [0x5cbf8824…](https://celoscan.io/tx/0x5cbf8824fe7b9aadb0dee750e8be1bc428b0f6c2ad35ab2b85c27bdd546f1b9e) | [0809d1ed](https://payout.zplague.xyz/r/0809d1ed) |
 | USD₮ to wARS, 2,000 to Henry | [0x12d6816f…](https://celoscan.io/tx/0x12d6816fd3eb2973da5826bffe1b07da4b92e7019c737d6f358f6705d0437ae9) | [0x7c93454b…](https://celoscan.io/tx/0x7c93454b26c64bafe3356345615d263d4db7be55c5c54b936a6ecf37e4cf666a) | [ad28a274](https://payout.zplague.xyz/r/ad28a274) |
 
 ### A named user: Henry
 
-Henry, who is not on the team, is paid in cNGN to his own wallet `0xe481…B9C5`. The owner approves with a passkey, and the agent does the rest in three transactions, each checked with `verifyTx`.
+Henry, who is not on the team, is paid in cNGN to his own wallet `0xe481…B9C5`. The owner approves with a passkey, and the agent does the rest in three transactions. The tags below are what `verifyTx` reads back from the chain for each one.
 
 **Dec 6, 5,000 cNGN, under our entry's tag.** Job `b89496e0`, [public receipt](https://payout.zplague.xyz/r/b89496e0).
 
@@ -131,7 +131,7 @@ Node 20 or newer.
 ```sh
 npm install
 cp .env.example .env     # AGENT_PRIVATE_KEY, ATTRIBUTION_CODE, OWNER_TOKEN (openssl rand -hex 24)
-npm test                 # 47 tests, no network
+npm test                 # 50 tests, no network
 npm run build && npm start
 ```
 

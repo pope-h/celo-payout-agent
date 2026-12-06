@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkDepth, isFresh, ratePerUnit, requestQuote, type FirmQuote, type PairLevels } from "../src/textile.js";
+import { checkDepth, isFresh, preview, ratePerUnit, requestQuote, type FirmQuote, type PairLevels } from "../src/textile.js";
 import { TOKENS } from "../src/tokens.js";
 
 const pair = (min: bigint, max: bigint): PairLevels => ({
@@ -89,5 +89,34 @@ describe("requestQuote guards", () => {
   it("refuses a swap that carries a non-zero value", async () => {
     respond({}, "1");
     await expect(requestQuote(buy, TAKER, sign)).rejects.toThrow(/non-zero swap value/);
+  });
+});
+
+describe("preview", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const req = { sellToken: TOKENS.USDT, buyToken: TOKENS.cNGN, buyAmount: 1_500_000_000n };
+  const stub = (data: unknown, status = 200) => {
+    let body: any;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      return new Response(JSON.stringify(status === 200 ? { data } : { error: { message: "bad pair" } }), { status });
+    });
+    return () => body;
+  };
+
+  it("asks for exact output and reads base-unit strings as bigints", async () => {
+    const sent = stub({ status: "preview", sellAmount: "1028754", buyAmount: "1500000000", feeAmount: "205", takerPays: "1028959" });
+    const p = await preview(req);
+    expect(sent()).toMatchObject({ chainId: 42220, buyAmount: "1500000000" });
+    expect(sent().sellAmount).toBeUndefined();
+    expect(p).toMatchObject({ status: "preview", takerPays: 1_028_959n, feeAmount: 205n, buyAmount: 1_500_000_000n });
+  });
+  it("passes a no-quote answer through with its reason", async () => {
+    stub({ status: "no_quote", reason: "no_valid_quote" });
+    expect(await preview(req)).toMatchObject({ status: "no_quote", reason: "no_valid_quote", takerPays: undefined });
+  });
+  it("turns an HTTP error into a TextileError", async () => {
+    stub(null, 400);
+    await expect(preview(req)).rejects.toThrow(/Textile error: bad pair/);
   });
 });

@@ -58,6 +58,7 @@ export interface Funding {
   hash: Hex;
   amount: bigint;
   from: Address;
+  tag?: string[] | null;
   at: string;
 }
 

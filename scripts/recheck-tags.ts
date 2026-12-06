@@ -16,6 +16,12 @@ let fixed = 0;
 for (const id of listJobs()) {
   const job = loadJob(id);
   let changed = false;
+  for (const f of job.funding ?? []) {
+    if (!f.tag) {
+      f.tag = await tagOf(f.hash);
+      if (f.tag) changed = true;
+    }
+  }
   for (const l of job.lines) {
     if (l.swapHash && !l.swapTag) {
       l.swapTag = await tagOf(l.swapHash);

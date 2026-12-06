@@ -246,7 +246,7 @@ describe("funding from the owner's Altana wallet", () => {
     });
     const done = await runJob("abcd1234", rails, opts);
     expect(asked).toEqual([2_000_000n]);
-    expect(done.funding?.[0]).toMatchObject({ hash: FUND_HASH, amount: 2_000_000n, from: BOB });
+    expect(done.funding?.[0]).toMatchObject({ hash: FUND_HASH, amount: 2_000_000n, from: BOB, tag: ["celo_test"] });
     expect(done.lines[0]?.status).toBe("paid");
     expect(calls.swaps).toBe(1);
   });

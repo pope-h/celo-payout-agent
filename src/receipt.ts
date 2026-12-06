@@ -52,7 +52,9 @@ export function renderReceipt(job: Job, opts: { publicView?: boolean } = {}): st
       : "Mandate: none, nothing may be sent",
   ];
   const funded = (job.funding ?? []).map(
-    (f) => `Funded ${formatUnits(f.amount, job.usdtDecimals)} USDT from the owner's Altana wallet ${f.from}: ${CELOSCAN}${f.hash}`,
+    (f) =>
+      `Funded ${formatUnits(f.amount, job.usdtDecimals)} USDT from the owner's Altana wallet ${f.from}: ${CELOSCAN}${f.hash}` +
+      (f.tag !== undefined ? `  tag ${f.tag?.join(",") ?? "not found"}` : ""),
   );
   const open = job.lines.filter((l) => !["paid", "refused"].includes(l.status));
   const tail = [

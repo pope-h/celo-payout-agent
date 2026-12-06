@@ -87,7 +87,10 @@ async function fund(job: Job, rails: Rails, log: (m: string) => void): Promise<b
   try {
     const f = await rails.fund(needed);
     if (f) {
-      job.funding = [...(job.funding ?? []), { ...f, at: new Date(rails.now()).toISOString() }];
+      // The relay sends the pull, so read its tag back from the chain like
+      // any other transaction rather than trusting the client setting.
+      const tag = await rails.tagOf(f.hash).catch(() => null);
+      job.funding = [...(job.funding ?? []), { ...f, tag, at: new Date(rails.now()).toISOString() }];
       saveJob(job);
       log(`pulled ${formatUnits(f.amount, job.usdtDecimals)} USDT from the owner's Altana wallet ${f.hash}`);
     }
